@@ -1,0 +1,19 @@
+# Environment
+.venv/
+__pycache__/
+
+# Pipeline outputs: landing files and the DuckDB warehouse are rebuilt by `run.py all`
+/data/
+*.duckdb
+*.duckdb.wal
+
+# Offline smoke-test workspace
+.smoke/
+
+# dbt build outputs
+transform/target/
+transform/logs/
+transform/dbt_packages/
+transform/.user.yml
+
+# app/data/*.parquet is NOT ignored on purpose: it is the small gold extract the hosted page reads.

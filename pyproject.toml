@@ -1,0 +1,20 @@
+[project]
+name = "nyc-taxi-weather"
+version = "0.1.0"
+description = "NYC yellow taxi trips, taxi zones and hourly weather: a Python loader, dbt medallion models on DuckDB, and a one-page Streamlit view."
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "dbt-core>=1.12,<1.13",
+    "dbt-duckdb>=1.12,<1.13",
+    "duckdb>=2.0,<3",
+    "requests>=2.32",
+    "streamlit>=1.68",
+    "altair>=5",
+    "pandas>=2.2",
+    "pyarrow>=17",
+]
+
+[tool.uv]
+# This repo is a pipeline, not an installable package: uv only manages the environment.
+package = false
