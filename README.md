@@ -19,8 +19,11 @@ day** (weekday, or weekend and holiday). The table covers all days and all hours
 |---|---|---|---|---|
 | Manhattan (86% of trips) | **+6.8%** | **−31.9%** | −$0.54 | +0.4 pts |
 | Queens (9%) | +3.2% | **−31.1%** | +$0.23 | −0.4 pts |
-| Brooklyn (4%) | −5.5% | −16.6% | −$0.20 | +0.1 pts |
+| Brooklyn (4%) | −5.5% | −16.6% | −$0.20* | +0.1 pts* |
 | Bronx (1%) | −4.9% | −8.0% | too few trips | too few trips |
+
+\* Only 6.5% of Brooklyn's pickups are metered (most are flex fares or rate code 99), so its fare and
+tip rest on about 1,300 and 900 trips. In the Bronx it is 3.3%: too few to say.
 
 - **Snow removes about a third of trips** in Manhattan and Queens. The drop is largest in the
   afternoon and evening (Manhattan −37.5% from 12:00 to 16:00) and smallest early in the morning
@@ -38,13 +41,17 @@ day** (weekday, or weekend and holiday). The table covers all days and all hours
   | Heavy rain (1 mm or more) | +17.6% | +8.5% |
 
 - **Fares and tips barely move.** Metered fares change by 60 cents or less and tips by under a
-  point. But riders book differently in snow: flex fares rise from 28.9% to 40.2% of trips. With
-  flex fares counted, Manhattan's snow fare change is +$0.40 instead of −$0.54.
+  point. But riders book differently in snow: within each kind of day, flex fares rise by 7 to 9
+  points of trips (weekdays 26.7% to 35.8%). With flex fares counted, Manhattan's snow fare change
+  is +$0.40 instead of −$0.54.
 - **Limits.**
   - The rain comes from 17 days and the snow from 19.
   - Manhattan's weekday snow figure (−51.5%) rests on 7 days, mostly the blizzard's second day
     (23 February) and 26 December.
-  - The page's strongest cell, Manhattan night rain at +52.5%, rests on 4 nights.
+  - The default view's strongest cell, Manhattan night rain at +52.5%, rests on 4 nights. With
+    Weekdays selected it reads +94.6%, on 3 nights.
+  - The holiday weeks (22 December to 2 January) are quiet even when dry. Without them the headline
+    barely moves (Manhattan snow −33.0%, rain +7.7%), but weekday snow goes from −51.5% to −65.4%.
   - A storm cuts the supply of cabs as well as demand.
 
 ## Run it
@@ -146,20 +153,29 @@ Profiling after the first real run changed three rules:
 
 ## Decisions and known gaps
 
-**Choices**
-
-| | Choice | Rejected |
-|---|---|---|
-| Extract, load | Python and `requests` into a landing folder, with a checksum manifest | dlt, Airbyte: too much machinery for three files and one API |
-| Engine | DuckDB, one local file | Postgres: needs a server. Snowflake, BigQuery: credentials break the clean-checkout run |
-| Transform | dbt Core 1.12 (the project also parses under v2) | dbt v2: outside the lockfile, and its DuckDB adapter is still maturing |
-| Page | Streamlit on a 110 KB extract | Evidence: a second toolchain. Metabase, Superset: need a server |
+**Choices, and what was rejected**
+- **Extract and load:** Python and `requests` into a landing folder with a checksum manifest. dlt and
+  Airbyte are too much machinery for three files and one API.
+- **Engine:** DuckDB, one local file. Postgres needs a server; Snowflake and BigQuery need
+  credentials, which would break the clean-checkout run.
+- **Transform:** dbt Core 1.12, and the project also parses under v2. dbt v2 itself sits outside the
+  lockfile, and its DuckDB adapter is still maturing.
+- **Page:** Streamlit on a 110 KB extract. Evidence would be a second toolchain; Metabase and Superset
+  need a server.
 
 **Scale.**
-- **At 10x:** DuckDB, with `fct_trips` built month by month.
+- **At 10x:** DuckDB still copes, with the de-duplication and `fct_trips` built month by month.
 - **At 100x:** Iceberg in object storage, a warehouse engine, and an orchestrator for backfills.
 
-**Gaps to production**
+**Biggest gaps:** no schedule and no alerting, full rebuilds, a page extract published by hand, and
+no environments or access control. Every production area the brief names is covered in the next
+section.
+
+**First next step: scheduled monthly loads with freshness, volume and reject-rate alerts.** Today
+nothing re-runs the pipeline or notices a late or changed feed, and vendor 7 showed that feeds change
+without notice.
+
+## Path to production, area by area
 
 | Area | Today → next |
 |---|---|
@@ -174,10 +190,6 @@ Profiling after the first real run changed three rules:
 | Cost | Free → warehouse budgets and alerts |
 | Docs, ownership | dbt docs and this README → a named owner per model, and a runbook |
 
-**First next step: scheduled monthly loads with freshness, volume and reject-rate alerts.** Today
-nothing re-runs the pipeline or notices a late or changed feed, and vendor 7 showed that feeds change
-without notice.
-
 ## Tests
 
 - **`dbt build`** runs 52 data tests and 2 unit tests:
@@ -190,8 +202,9 @@ without notice.
   - dry weather compared with itself shows no change, for every measure.
 - **`run.py smoke`** serves synthetic sources and plants every kind of bad record, plus a known
   weather effect and a day-type effect. It runs the real loader, dbt and the publish step, then
-  checks every count to the row. It checks every measure and its change vs dry to the decimal, and
-  the demand change also per day type and per four-hour block.
+  checks every count to the row. It checks every measure and its change vs dry to the decimal, the
+  demand change also per day type and per four-hour block, and the day counts and thin-sample flags
+  that decide what the page hides.
   - **Checked by mutation:** removing the flex-fare rule, the rate code 99 rule, the day-type
     comparison or the holiday calendar, or mis-weighting the fare or tip comparison, makes the build
     or the smoke test fail.
@@ -205,8 +218,9 @@ without notice.
 
 ## How agents were used
 
-**In short:** I used AI agents to analyse, plan, build and review. I did the verification myself.
-The commits are authored by the agent, which wrote the code; my part was direction and checking. An
+**In short:** I used AI agents to analyse, plan, build and review. Agents also checked their own
+work, and I checked myself every finding that changed a rule or a headline number. The commits are
+authored by the agent, which wrote the code; my part was direction and checking. An
 agent's summary never counted as evidence. A query result, a test run or my own check of the source
 did.
 
@@ -229,7 +243,7 @@ means, and what ships. Any change that moves a number in the answer needs eviden
 1. **Plan before build.** An agent analysed the brief and wrote a plan. Nothing was built until I
    approved it.
 2. **Evidence, not summaries.** Every claim came with a query, a count or a test run I could rerun.
-3. **Independent subagent reviews.** Two fresh subagents reviewed everything from scratch:
+3. **Independent subagent reviews.** Three fresh subagents reviewed everything from scratch:
    - they never saw the builder's reasoning;
    - they were read-only on the repository and ran experiments in a scratch copy;
    - they returned ranked findings with evidence.
@@ -255,6 +269,7 @@ means, and what ships. Any change that moves a number in the answer needs eviden
 | An ignore rule would have kept the page's data out of git | Subagent review 1 |
 | Rate code 99 trips counted in the metered fare, and no test on the fare and tip comparison | Subagent review 2 |
 | A time-of-day chart that was mostly greyed out | My own review of the page |
+| README claims that did not hold: this section's opening contradicted its own table, and the decisions section ran past half a page | Subagent review 3 |
 
-Every one of these ran without error and produced a plausible number. That is why the verification
-steps exist.
+None of these made the build or the tests fail at the time. That is why the verification steps
+exist.
