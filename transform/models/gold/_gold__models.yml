@@ -79,8 +79,9 @@ models:
       - name: is_fare_valid
         description: >
           A metered fare: rate code 1 to 6 (a meter tariff), above zero and at most max_fare_amount.
-          Leaves out flex fares (no rate code) and rate code 99 (vendor 1's outer-borough trips at about
-          $4 a mile with no surcharges), which are priced differently. Only these trips feed the average fare.
+          Leaves out flex fares (no rate code) and rate code 99 (almost all vendor 1, about $4 a mile
+          with no surcharges, most common in Brooklyn and the Bronx), which are priced differently. Only
+          these trips feed the average fare.
         data_tests: [not_null]
       - name: is_tip_eligible
         description: >

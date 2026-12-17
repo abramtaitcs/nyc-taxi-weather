@@ -1,7 +1,7 @@
 """Publish.
 
 Copies the small gold report views to Parquet files so the Streamlit page, local or hosted,
-reads a few kilobytes of finished numbers and never needs the warehouse.
+reads about 110 KB of finished numbers and never needs the warehouse.
 
     python -m el.publish
 """

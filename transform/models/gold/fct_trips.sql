@@ -13,8 +13,8 @@ flagged as (
     select
         *,
         -- The fare metric is the METERED fare: trips with a meter tariff (rate codes 1 to 6). That
-        -- leaves out flex fares (no rate code at all) and rate code 99 (vendor 1's outer-borough
-        -- trips at about $4 a mile with no surcharges), which are both priced differently.
+        -- leaves out flex fares (no rate code at all) and rate code 99 (almost all vendor 1, about $4 a
+        -- mile with no surcharges, and most common in Brooklyn and the Bronx): both are priced differently.
         fare_amount > 0
         and fare_amount <= {{ var('max_fare_amount') }}
         and coalesce(rate_code_id, 0) between 1 and 6 as is_fare_valid  -- flex fares have no rate code: NULL becomes false

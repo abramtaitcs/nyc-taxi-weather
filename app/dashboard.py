@@ -127,8 +127,10 @@ draw(alt.layer(
 
 # ---- 2. When in the day? -----------------------------------------------------------------------
 st.subheader(f"When in the day does {condition} matter?")
-st.caption(f"The same comparison in four-hour blocks of the day: single hours hold too few {condition} hours to say. "
-           f"Grey: too few days or trips. Blank: no {condition} in that block.")
+n_days = whole_day[(whole_day.day_type == day_type) & (whole_day.weather_condition == condition)].n_days.max()
+st.caption(f"The same comparison in four-hour blocks of the day: {condition} fell on {n_days} days of this kind in the window, "
+           f"too few to say anything about single hours. Grey: too few days or trips. Blank: no {condition} in that block."
+           + (" Fare and tips count metered trips only, which are few in Brooklyn and the Bronx." if measure != "Trips per hour" else ""))
 grid = prepare(blocks[blocks.day_type == day_type], (condition,))
 grid["block"] = grid.time_of_day.map(TIME_OF_DAY)
 cell = alt.Chart(grid).encode(

@@ -132,6 +132,17 @@ def check(planted: dict) -> list[str]:
         if key in EXPECTED_DEMAND_CHANGE:
             expect(f"{key} demand change vs dry", demand_change, EXPECTED_DEMAND_CHANGE[key])
 
+    print("\nDay counts and thin-sample flags (they decide what the page hides)")
+    rows = con.execute(f"""
+        select pickup_borough || '|' || weather_condition, n_days, is_thin_demand
+        from '{extract}' where day_type = 'all' and time_of_day = 'all'
+    """).fetchall()
+    flags = {key: (n_days, thin) for key, n_days, thin in rows}
+    expect("days with rain", flags["Manhattan|rain"][0], len(make_fixtures.RAIN_DAYS))
+    expect("days with snow", flags["Manhattan|snow"][0], len(make_fixtures.SNOW_DAYS))
+    expect("Manhattan snow is not thin (4 days, 840 trips)", flags["Manhattan|snow"][1], False)
+    expect("Brooklyn snow is thin (no trips)", flags["Brooklyn|snow"][1], True)
+
     print("\nThe same effect within each day type (weekends and holidays are twice as busy in every weather)")
     rows = con.execute(f"""
         select pickup_borough || '|' || weather_condition, day_type, demand_change_vs_dry
