@@ -1,0 +1,34 @@
+name: nyc_taxi_weather
+version: "1.0.0"
+profile: nyc_taxi_weather
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+
+flags:
+  send_anonymous_usage_stats: false
+
+vars:
+  # Rule thresholds. Change them here, then check the effect with `run.py profile`.
+  max_trip_hours: 12      # a duration longer than this is a wrong dropoff time: the trip stays, trip_minutes is NULL
+  max_fare_amount: 500    # a metered fare above this stays a trip but is left out of fare and tip metrics
+  max_tip_share_of_fare: 1.0  # a tip above this share of the fare stays a trip but is left out of the tip metric
+  rain_mm_per_hour: 0.2   # at least this much rain in the hour makes it a "rain" hour
+  snow_cm_per_hour: 0.1   # at least this much snowfall in the hour makes it a "snow" hour (wins over rain)
+  min_hours_per_cell: 3   # report cells built on fewer observed hours than this are flagged as low sample
+  min_tip_trips: 500      # a tip percentage built on fewer card trips than this is flagged as low sample
+
+models:
+  nyc_taxi_weather:
+    silver:
+      +schema: silver
+      +materialized: view
+    gold:
+      +schema: gold
+      +materialized: table
+
+seeds:
+  nyc_taxi_weather:
+    +schema: silver

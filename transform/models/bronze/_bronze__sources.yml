@@ -1,0 +1,66 @@
+version: 2
+
+# Bronze is written by el/load.py and declared here as dbt sources. dbt never modifies these tables;
+# documentation, tests and freshness attach to the sources, so no pass-through models are needed.
+
+sources:
+  - name: bronze
+    description: >
+      Raw data exactly as the sources publish it (same column names and types), plus two load
+      columns: the file each row came from and when it was loaded.
+    schema: bronze
+    tables:
+      - name: yellow_trips
+        description: >
+          NYC TLC yellow taxi trip records, one row per meter engagement as delivered, bad records
+          included. One Parquet file per month, loaded with union-by-name so a column added or
+          re-cased between months does not break the load.
+        columns:
+          - name: tpep_pickup_datetime
+            description: When the meter was engaged. New York wall-clock time with no time zone.
+            data_tests:
+              - not_null
+          - name: PULocationID
+            description: TLC taxi zone where the meter was engaged. Joins to taxi_zones.LocationID.
+            data_tests:
+              - not_null
+          - name: payment_type
+            description: "0 flex fare, 1 credit card, 2 cash, 3 no charge, 4 dispute, 5 unknown, 6 voided trip."
+          - name: tip_amount
+            description: Card tips only. Cash tips are never recorded, which is why tip metrics use card trips alone.
+          - name: _source_file
+            description: Name of the monthly file the row was loaded from.
+          - name: _loaded_at
+            description: When the row was loaded into bronze.
+
+      - name: taxi_zones
+        description: >
+          TLC taxi zone lookup, 265 rows, every column loaded as text. LocationID is the only key:
+          zone names repeat, and locations 264 and 265 are placeholders ('Unknown', 'N/A').
+        columns:
+          - name: LocationID
+            data_tests:
+              - not_null
+              - unique
+
+      - name: weather_hourly_raw
+        description: >
+          One row per Open-Meteo archive API response, with the JSON body untouched. Timestamps are
+          unix seconds; accumulated variables (precipitation, rain, snowfall) are stamped at the END
+          of the hour they cover. Both are handled in stg_weather_hourly.
+        columns:
+          - name: payload
+            description: The API response body as text.
+            data_tests:
+              - not_null
+
+      - name: load_manifest
+        description: Append-only log of every file fetched, with source URL, size, checksum and the source's Last-Modified header.
+        config:
+          # Freshness is measured on when a file was last FETCHED, not on _loaded_at: bronze is rebuilt
+          # on every run, so _loaded_at is always "now". TLC publishes a month about two months after it
+          # ends, so a monthly pipeline that has fetched nothing for five weeks is stuck.
+          # Runs with `dbt source freshness`, not as part of `dbt build`.
+          loaded_at_field: fetched_at
+          freshness:
+            warn_after: {count: 35, period: day}

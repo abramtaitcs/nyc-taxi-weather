@@ -1,0 +1,18 @@
+version: 2
+
+# Declares the page as a consumer of gold, so lineage in dbt docs runs from the raw files to the chart.
+
+exposures:
+  - name: weather_impact_page
+    label: Weather and taxi demand page
+    type: dashboard
+    maturity: low
+    description: >
+      One-page Streamlit view (app/dashboard.py) answering: how does weather affect taxi demand,
+      average fare and tip percentage, by pickup borough and hour of day? It reads only the
+      Parquet extract of these two views written by el/publish.py.
+    depends_on:
+      - ref('rpt_weather_impact')
+      - ref('rpt_weather_impact_summary')
+    owner:
+      name: Repository owner

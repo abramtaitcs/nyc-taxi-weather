@@ -1,0 +1,187 @@
+version: 2
+
+models:
+  - name: int_load_window
+    description: >
+      One row: the start (inclusive) and end (exclusive) of the loaded window, derived from the
+      names of the monthly trip files in bronze. Every "is this inside the window" decision uses it.
+    columns:
+      - name: window_start
+        data_tests: [not_null]
+      - name: window_end
+        data_tests: [not_null]
+
+  - name: int_yellow_trips_classified
+    description: >
+      Every bronze trip row, typed, given a key and classified once. reject_reason is NULL for a
+      valid trip, otherwise the first rule the row breaks, in this order: duplicate,
+      pickup_outside_window, negative_amount. A wrong dropoff time is not a reject reason: the
+      trip stays and trip_minutes is NULL.
+      Grain: one row per bronze row.
+    columns:
+      - name: trip_id
+        description: >
+          md5 of all twenty source columns. The source has no trip identifier; identical rows are
+          treated as one record delivered twice.
+        data_tests: [not_null]
+      - name: copy_number
+        description: 1 for the first delivery of a record, 2 and up for repeats (ordered by source file).
+      - name: reject_reason
+        description: NULL when the row is a valid trip.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [duplicate, pickup_outside_window, negative_amount]
+
+  - name: stg_yellow_trips
+    description: >
+      Silver trips. Grain: one row per valid trip, deduplicated, with pickup inside the loaded
+      window and no negative amounts. Odd-but-real records
+      stay (see dq_trips_profile for how many of each).
+    columns:
+      - name: trip_id
+        description: Primary key. md5 of all source columns.
+        data_tests: [unique, not_null]
+      - name: pickup_at
+        description: Meter engaged, New York wall-clock time.
+        data_tests: [not_null]
+      - name: dropoff_at
+        description: Meter disengaged, New York wall-clock time.
+      - name: trip_minutes
+        description: >
+          Dropoff minus pickup, in minutes. NULL when the dropoff time cannot be right: not after
+          pickup (every vendor 7 trip has dropoff equal to pickup) or more than max_trip_hours later.
+      - name: pickup_location_id
+        description: TLC taxi zone of the pickup.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_taxi_zones')
+                field: location_id
+      - name: dropoff_location_id
+        description: TLC taxi zone of the dropoff.
+      - name: payment_type
+        description: "0 flex fare, 1 credit card, 2 cash, 3 no charge, 4 dispute, 5 unknown, 6 voided trip."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1, 2, 3, 4, 5, 6]
+              config:
+                severity: warn
+      - name: passenger_count
+        description: Driver-entered. NULL on roughly 29% of rows in the Dec 2025 to Feb 2026 files (one feed omits it).
+      - name: fare_amount
+        description: Time-and-distance fare from the meter, in dollars. Can be zero or implausibly large; gold decides what to use.
+      - name: tip_amount
+        description: Card tips only; cash tips are not recorded by the source.
+      - name: total_amount
+        description: Total charged to the passenger, excluding cash tips.
+
+  - name: trips_rejected
+    description: >
+      Quarantine. Every bronze trip row that is not in stg_yellow_trips, with reject_reason.
+      Kept rather than deleted so each rule can be audited.
+    columns:
+      - name: reject_reason
+        data_tests: [not_null]
+
+  - name: dq_trips_profile
+    description: >
+      Data-quality findings for the trip data, one row per finding: rows rejected by each rule,
+      odd records deliberately kept, and evidence for the reversal assumption behind the
+      negative_amount rule. Print with `uv run python run.py profile`.
+
+  - name: stg_taxi_zones
+    description: >
+      Silver zones. Grain: one row per TLC location (265). The lookup's 'Unknown' and 'N/A'
+      boroughs are folded into 'Unknown'. Zone names are not unique in the source, so location_id
+      is the only key.
+    columns:
+      - name: location_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: borough
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [Manhattan, Brooklyn, Queens, Bronx, Staten Island, EWR, Unknown]
+
+  - name: stg_weather_hourly
+    description: >
+      Silver weather. Grain: one row per New York wall-clock hour of the loaded window, for a single
+      grid point (the API's cell nearest 40.7128, -74.0060). Unix timestamps are converted to
+      America/New_York, and the accumulated variables are shifted so each row describes the hour
+      that STARTS at weather_hour.
+    columns:
+      - name: weather_hour
+        description: Start of the hour, New York wall-clock time. Primary key within a window that has no clock change.
+        data_tests: [unique, not_null]
+      - name: temperature_c
+        description: Air temperature at 2 m at the start of the hour, in degrees Celsius.
+      - name: precipitation_mm
+        description: Total precipitation (rain plus snow water equivalent) that fell during this hour, in millimetres.
+      - name: rain_mm
+        description: Rain that fell during this hour, in millimetres.
+      - name: snowfall_cm
+        description: Snow that fell during this hour, in centimetres.
+
+unit_tests:
+  - name: trips_get_the_first_rule_they_break
+    description: >
+      One row per rule, plus the edges: a pickup exactly at window_end is outside, a repeated
+      record keeps its first copy, an odd-but-real trip stays valid, a wrong dropoff time (before,
+      equal to, or more than 12 hours after pickup) keeps the trip but blanks trip_minutes, and a
+      row that breaks two rules reports the earlier one. vendor_id is only used here to tell the cases apart.
+    model: int_yellow_trips_classified
+    given:
+      - input: ref('int_load_window')
+        rows:
+          - {window_start: "2025-12-01 00:00:00", window_end: "2026-03-01 00:00:00"}
+      - input: source('bronze', 'yellow_trips')
+        rows:
+          - {VendorID: 1, tpep_pickup_datetime: "2025-12-10 08:00:00", tpep_dropoff_datetime: "2025-12-10 08:15:00", fare_amount: 12.5, total_amount: 16.0, trip_distance: 4.0, _source_file: "yellow_tripdata_2025-12.parquet"}
+          - {VendorID: 2, tpep_pickup_datetime: "2025-12-31 23:50:00", tpep_dropoff_datetime: "2026-01-01 00:05:00", fare_amount: 12.5, total_amount: 16.0, trip_distance: 4.0, _source_file: "yellow_tripdata_2025-12.parquet"}
+          - {VendorID: 2, tpep_pickup_datetime: "2025-12-31 23:50:00", tpep_dropoff_datetime: "2026-01-01 00:05:00", fare_amount: 12.5, total_amount: 16.0, trip_distance: 4.0, _source_file: "yellow_tripdata_2026-01.parquet"}
+          - {VendorID: 3, tpep_pickup_datetime: "2025-11-30 23:50:00", tpep_dropoff_datetime: "2025-12-01 00:05:00", fare_amount: 12.5, total_amount: 16.0, trip_distance: 4.0, _source_file: "yellow_tripdata_2025-12.parquet"}
+          - {VendorID: 4, tpep_pickup_datetime: "2026-03-01 00:00:00", tpep_dropoff_datetime: "2026-03-01 00:15:00", fare_amount: 12.5, total_amount: 16.0, trip_distance: 4.0, _source_file: "yellow_tripdata_2026-02.parquet"}
+          - {VendorID: 5, tpep_pickup_datetime: "2026-01-10 08:00:00", tpep_dropoff_datetime: "2026-01-10 07:59:00", fare_amount: 12.5, total_amount: 16.0, trip_distance: 4.0, _source_file: "yellow_tripdata_2026-01.parquet"}
+          - {VendorID: 6, tpep_pickup_datetime: "2026-01-10 08:00:00", tpep_dropoff_datetime: "2026-01-10 21:00:00", fare_amount: 12.5, total_amount: 16.0, trip_distance: 4.0, _source_file: "yellow_tripdata_2026-01.parquet"}
+          - {VendorID: 7, tpep_pickup_datetime: "2026-01-10 08:00:00", tpep_dropoff_datetime: "2026-01-10 08:15:00", fare_amount: -12.5, total_amount: -16.0, trip_distance: 4.0, _source_file: "yellow_tripdata_2026-01.parquet"}
+          - {VendorID: 8, tpep_pickup_datetime: "2026-01-10 08:00:00", tpep_dropoff_datetime: "2026-01-10 08:15:00", fare_amount: 0, total_amount: 0, trip_distance: 0, _source_file: "yellow_tripdata_2026-01.parquet"}
+          - {VendorID: 9, tpep_pickup_datetime: "2025-11-30 23:50:00", tpep_dropoff_datetime: "2025-11-30 23:55:00", fare_amount: -12.5, total_amount: -16.0, trip_distance: 4.0, _source_file: "yellow_tripdata_2025-12.parquet"}
+          - {VendorID: 10, tpep_pickup_datetime: "2026-01-10 08:00:00", tpep_dropoff_datetime: "2026-01-10 08:00:00", fare_amount: 12.5, total_amount: 16.0, trip_distance: 4.0, _source_file: "yellow_tripdata_2026-01.parquet"}
+    expect:
+      rows:
+        - {vendor_id: 1, copy_number: 1, trip_minutes: 15.0, reject_reason: null}
+        - {vendor_id: 2, copy_number: 1, trip_minutes: 15.0, reject_reason: null}
+        - {vendor_id: 2, copy_number: 2, trip_minutes: 15.0, reject_reason: duplicate}
+        - {vendor_id: 3, copy_number: 1, trip_minutes: 15.0, reject_reason: pickup_outside_window}
+        - {vendor_id: 4, copy_number: 1, trip_minutes: 15.0, reject_reason: pickup_outside_window}
+        - {vendor_id: 5, copy_number: 1, trip_minutes: null, reject_reason: null}
+        - {vendor_id: 6, copy_number: 1, trip_minutes: null, reject_reason: null}
+        - {vendor_id: 7, copy_number: 1, trip_minutes: 15.0, reject_reason: negative_amount}
+        - {vendor_id: 8, copy_number: 1, trip_minutes: 15.0, reject_reason: null}
+        - {vendor_id: 9, copy_number: 1, trip_minutes: 5.0, reject_reason: pickup_outside_window}
+        - {vendor_id: 10, copy_number: 1, trip_minutes: null, reject_reason: null}
+
+  - name: weather_lands_on_the_new_york_hour_it_covers
+    description: >
+      Four stamped hours starting 23:00 on 31 December (New York). The first is before the window
+      and is dropped. Each remaining hour keeps its own temperature but takes rain and snowfall
+      from the NEXT stamp, because those totals describe the hour before their timestamp. The last
+      hour has no next stamp, so its totals are NULL (the loader pads the request to avoid this).
+    model: stg_weather_hourly
+    given:
+      - input: ref('int_load_window')
+        rows:
+          - {window_start: "2026-01-01 00:00:00", window_end: "2026-02-01 00:00:00"}
+      - input: source('bronze', 'weather_hourly_raw')
+        rows:
+          - payload: '{"hourly": {"time": [1767240000, 1767243600, 1767247200, 1767250800], "temperature_2m": [1.0, 2.0, 3.0, 4.0], "apparent_temperature": [0.0, 1.0, 2.0, 3.0], "precipitation": [0.0, 0.0, 0.5, 1.0], "rain": [0.0, 0.0, 0.5, 0.0], "snowfall": [0.0, 0.0, 0.0, 0.7], "snow_depth": [0.0, 0.0, 0.0, 0.01], "weather_code": [3, 3, 61, 71], "wind_speed_10m": [5.0, 5.0, 5.0, 5.0]}}'
+    expect:
+      rows:
+        - {weather_hour: "2026-01-01 00:00:00", temperature_c: 2.0, rain_mm: 0.5, snowfall_cm: 0.0}
+        - {weather_hour: "2026-01-01 01:00:00", temperature_c: 3.0, rain_mm: 0.0, snowfall_cm: 0.7}
+        - {weather_hour: "2026-01-01 02:00:00", temperature_c: 4.0, rain_mm: null, snowfall_cm: null}

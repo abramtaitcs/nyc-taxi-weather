@@ -1,0 +1,9 @@
+# Kept in the repo on purpose: the warehouse is one local DuckDB file, so there are no credentials.
+nyc_taxi_weather:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      # Relative to the directory dbt is run from (the repo root). The loader writes the same file.
+      path: "{{ env_var('WAREHOUSE_PATH', 'data/warehouse.duckdb') }}"
+      threads: 4

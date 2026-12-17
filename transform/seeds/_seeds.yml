@@ -1,0 +1,14 @@
+version: 2
+
+seeds:
+  - name: us_federal_holidays
+    description: >
+      US federal holidays from December 2024 to December 2026, the two-year range the exercise
+      allows. Used to treat holidays like weekends when comparing demand. Actual calendar dates,
+      not observed dates. A window outside this range would need more rows.
+    config:
+      column_types:
+        holiday_date: date
+    columns:
+      - name: holiday_date
+        data_tests: [unique, not_null]

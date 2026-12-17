@@ -1,0 +1,149 @@
+version: 2
+
+models:
+  - name: dim_zone
+    description: "Zone dimension. Grain: one row per TLC taxi zone (265). EWR and 'Unknown' appear as boroughs because the source lists them that way."
+    columns:
+      - name: location_id
+        description: Primary key. TLC LocationID.
+        data_tests: [unique, not_null]
+      - name: borough
+        description: Manhattan, Brooklyn, Queens, Bronx, Staten Island, EWR or Unknown.
+        data_tests: [not_null]
+
+  - name: dim_weather_hour
+    description: >
+      Hour dimension. Grain: one row per New York wall-clock hour of the loaded window, with that
+      hour's weather and calendar attributes. Weather is one grid point for the whole city, so it
+      varies by hour and not by borough. Also serves as the hour spine for the mart.
+    columns:
+      - name: weather_hour
+        description: Primary key. Start of the hour, New York wall-clock time.
+        data_tests: [unique, not_null]
+      - name: day_type
+        description: "'weekend_or_holiday' on Saturdays, Sundays and US federal holidays, otherwise 'weekday'."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [weekday, weekend_or_holiday]
+      - name: weather_condition
+        description: >
+          What fell during the hour: 'snow' if snowfall reached the snow_cm_per_hour threshold,
+          else 'rain' if rain reached rain_mm_per_hour, else 'dry'. Thresholds are dbt vars.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [dry, rain, snow]
+      - name: temperature_band
+        description: "'freezing' below 0 C, 'cold' below 10 C, otherwise 'mild'."
+
+  - name: fct_trips
+    description: >
+      Trip fact. Grain: one row per valid trip. Every row counts as demand; is_fare_valid and
+      is_tip_eligible say whether the trip may also feed the fare and tip metrics.
+    columns:
+      - name: trip_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: pickup_hour
+        description: Pickup time truncated to the hour. Foreign key to dim_weather_hour.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_weather_hour')
+                field: weather_hour
+      - name: pickup_location_id
+        description: Foreign key to dim_zone.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_zone')
+                field: location_id
+      - name: dropoff_location_id
+        description: Foreign key to dim_zone.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_zone')
+                field: location_id
+              config:
+                severity: warn
+      - name: is_fare_valid
+        description: >
+          The fare is above zero, at most max_fare_amount, and not a flex fare (payment_type 0, which
+          has no meter tariff and is priced differently). Only these trips feed the average fare.
+        data_tests: [not_null]
+      - name: is_tip_eligible
+        description: >
+          A card payment with a valid fare, not rate code 99, and a tip between zero and
+          max_tip_share_of_fare times the fare. Only these trips feed the tip percentage: cash tips
+          are never recorded, and rate code 99 card trips never carry one.
+        data_tests: [not_null]
+
+  - name: mart_borough_hour
+    description: >
+      Mart joining trips, zones and weather. Grain: one row per pickup borough per hour of the
+      window, including hours with no trips (trip_count = 0). Measures are additive counts and
+      sums; ratios are computed downstream.
+    columns:
+      - name: pickup_hour
+        data_tests: [not_null]
+      - name: pickup_borough
+        data_tests: [not_null]
+      - name: trip_count
+        description: Valid trips picked up in this borough during this hour. Zero when there were none.
+        data_tests: [not_null]
+      - name: fare_trip_count
+        description: Trips with a usable fare (is_fare_valid). The denominator of the average fare.
+      - name: fare_amount_sum
+        description: Sum of metered fares over trips with a usable fare, in dollars.
+      - name: tip_amount_sum
+        description: Sum of tips over tip-eligible (card) trips, in dollars.
+      - name: tip_fare_amount_sum
+        description: Sum of metered fares over tip-eligible (card) trips. The denominator of the tip percentage.
+
+  - name: rpt_weather_impact
+    description: >
+      The analytics view behind the page. Grain: pickup borough x day type ('weekday' or
+      'weekend_or_holiday') x hour of day x weather condition. Each row has the three metrics, the
+      sample behind them (hours, trips, card trips), and the difference from dry weather for the
+      same borough, day type and hour of day. No 'all days' rows: pooling day types would compare
+      mostly-weekend snow with mostly-weekday dry weather.
+    columns:
+      - name: n_hours
+        description: Number of observed hours in the cell. Small cells are noise; see is_low_sample.
+      - name: trips_per_hour
+        description: "Demand: average valid trips per hour, counting hours with no trips."
+      - name: avg_fare
+        description: >
+          Average metered fare in dollars, over trips with a usable fare (is_fare_valid). Flex-fare
+          trips are excluded by definition: they have no meter tariff and are priced differently.
+      - name: tip_pct
+        description: >
+          Card tips divided by card fares (0.20 = 20%), over tip-eligible trips only: card payments,
+          not rate code 99, tip between zero and max_tip_share_of_fare times the fare.
+      - name: demand_change_vs_dry
+        description: trips_per_hour relative to dry weather in the same slot (-0.20 = 20% fewer).
+      - name: is_low_sample
+        description: True when n_hours is below the min_hours_per_cell var.
+      - name: is_tip_low_sample
+        description: True when tip_trip_count is below the min_tip_trips var; the tip percentage is then noise.
+
+  - name: rpt_weather_impact_summary
+    description: >
+      Headline comparison. Grain: pickup borough x day type ('weekday', 'weekend_or_holiday' or
+      'all') x weather condition. Each condition is compared with what dry weather produces in the
+      same hours of day on the same day type (observed vs expected), so the result is not distorted
+      by when in the day or week the weather happened. 'all' sums both day types, each against its
+      own baseline.
+    columns:
+      - name: n_days
+        description: Distinct days with this weather condition. One storm spans many hours, so this is the real sample size.
+      - name: demand_change_vs_dry
+        description: Observed trips divided by the trips dry weather would have produced in the same hours, minus 1.
+      - name: avg_fare_change_vs_dry
+        description: Observed average fare minus the dry-weather average for the same hours, in dollars.
+      - name: tip_pct_change_vs_dry
+        description: Observed tip percentage minus the dry-weather percentage for the same hours (0.01 = one point).
