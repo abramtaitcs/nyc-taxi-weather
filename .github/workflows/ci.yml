@@ -1,0 +1,25 @@
+# Offline checks on every push and pull request: no internet data, no credentials.
+# The smoke test runs the real loader, dbt build (models, data tests, unit tests) and the publish
+# step against synthetic sources with planted bad records. Windows is in the matrix because the
+# README promises the same commands work there.
+
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2   # this action publishes no moving major tag, so pin the release
+      - run: uv sync --locked           # also fails if uv.lock is out of date with pyproject.toml
+      - run: uv run python run.py smoke
+      - run: uv run python run.py v2-check
+      - run: uv run python tests/page_check.py   # the committed extract the hosted page reads
