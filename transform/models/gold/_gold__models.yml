@@ -35,6 +35,12 @@ models:
           - accepted_values:
               arguments:
                 values: [dry, rain, snow]
+      - name: time_of_day
+        description: "Four-hour block of the day: '00-04', '04-08', ... '20-24'. Single hours hold too few rain or snow hours to compare."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['00-04', '04-08', '08-12', '12-16', '16-20', '20-24']
       - name: temperature_band
         description: "'freezing' below 0 C, 'cold' below 10 C, otherwise 'mild'."
 
@@ -134,13 +140,17 @@ models:
   - name: rpt_weather_impact_summary
     description: >
       Headline comparison. Grain: pickup borough x day type ('weekday', 'weekend_or_holiday' or
-      'all') x weather condition. Each condition is compared with what dry weather produces in the
+      'all') x time of day (a four-hour block, or 'all') x weather condition. Each condition is compared with what dry weather produces in the
       same hours of day on the same day type (observed vs expected), so the result is not distorted
       by when in the day or week the weather happened. 'all' sums both day types, each against its
       own baseline.
     columns:
+      - name: time_of_day
+        description: "A four-hour block of the day ('00-04' ... '20-24'), or 'all' for the whole day."
       - name: n_days
         description: Distinct days with this weather condition. One storm spans many hours, so this is the real sample size.
+      - name: is_low_sample
+        description: True when n_hours is below the min_hours_per_cell var.
       - name: demand_change_vs_dry
         description: Observed trips divided by the trips dry weather would have produced in the same hours, minus 1.
       - name: avg_fare_change_vs_dry

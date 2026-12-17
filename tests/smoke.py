@@ -113,7 +113,7 @@ def check(planted: dict) -> list[str]:
     extract = sql_path(WORK / "extract" / "rpt_weather_impact_summary.parquet")
     rows = con.execute(f"""
         select pickup_borough || '|' || weather_condition, n_hours, trip_count, avg_fare, tip_pct, demand_change_vs_dry
-        from '{extract}' where day_type = 'all'
+        from '{extract}' where day_type = 'all' and time_of_day = 'all'
     """).fetchall()
     reported = {key: rest for key, *rest in rows}
     for key, wanted in planted["summary"].items():
@@ -130,11 +130,20 @@ def check(planted: dict) -> list[str]:
     print("\nThe same effect within each day type (weekends and holidays are twice as busy in every weather)")
     rows = con.execute(f"""
         select pickup_borough || '|' || weather_condition, day_type, demand_change_vs_dry
-        from '{extract}' where day_type <> 'all' order by 1, 2
+        from '{extract}' where day_type <> 'all' and time_of_day = 'all' order by 1, 2
     """).fetchall()
     for key, day_type, demand_change in rows:
         if key in EXPECTED_DEMAND_CHANGE:
             expect(f"{key} {day_type} demand change vs dry", demand_change, EXPECTED_DEMAND_CHANGE[key])
+
+    print("\nThe same effect within each four-hour block of the day, all days (what the heatmap shows)")
+    rows = con.execute(f"""
+        select pickup_borough || '|' || weather_condition, time_of_day, demand_change_vs_dry
+        from '{extract}' where day_type = 'all' and time_of_day <> 'all' and demand_change_vs_dry is not null order by 1, 2
+    """).fetchall()
+    for key, time_of_day, demand_change in rows:
+        if key in EXPECTED_DEMAND_CHANGE:
+            expect(f"{key} {time_of_day} demand change vs dry", demand_change, EXPECTED_DEMAND_CHANGE[key])
     return failures
 
 

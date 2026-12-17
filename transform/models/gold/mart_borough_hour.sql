@@ -42,6 +42,7 @@ select
 
     hours.weather_date as pickup_date,
     hours.hour_of_day,
+    hours.time_of_day,
     hours.day_type,
     hours.is_weekend,
     hours.is_holiday,

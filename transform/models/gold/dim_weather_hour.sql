@@ -34,6 +34,9 @@ select
     weather_hour_utc,
     weather_date,
     hour_of_day,
+    -- Four-hour block of the day ('00-04' ... '20-24'). Rain and snow cover too few hours for a
+    -- reliable number per single hour of day, so the time-of-day views work in these blocks.
+    lpad(cast(hour_of_day // 4 * 4 as varchar), 2, '0') || '-' || lpad(cast(hour_of_day // 4 * 4 + 4 as varchar), 2, '0') as time_of_day,
     day_name,
     is_weekend,
     is_holiday,

@@ -1,7 +1,9 @@
 {{ config(materialized='view') }}
 
--- The headline numbers: one row per pickup borough x day type x weather condition, where day type
--- is 'weekday', 'weekend_or_holiday' or 'all'.
+-- The headline numbers: one row per pickup borough x day type x time of day x weather condition.
+-- Day type is 'weekday', 'weekend_or_holiday' or 'all'; time of day is a four-hour block
+-- ('00-04' ... '20-24') or 'all'. The page's borough bars and the README use time of day 'all';
+-- the page's heatmap uses the blocks.
 --
 -- Weather does not fall evenly across the day or the week. If it snowed mostly at night, or mostly
 -- on Sundays, a plain "snow hours vs dry hours" average would mostly compare night with day, or
@@ -13,8 +15,8 @@
 --                fare, its card fares for the tip percentage), summed over the cells
 --     change   = observed vs expected
 --
--- The 'all' row sums the same cells over both day types, so each day type is still compared with
--- its own dry baseline. For dry weather the change is zero by construction. Cells with no dry
+-- Every 'all' row sums the same cells (over both day types, or over the blocks), so each hour on each
+-- day type is still compared with its own dry baseline. For dry weather the change is zero by construction. Cells with no dry
 -- baseline are left out of both sides of the comparison.
 
 with cells as (
@@ -28,10 +30,14 @@ days as (
     -- Distinct days behind each condition: the honest sample size, because one storm spans many hours.
     select
         coalesce(day_type, 'all') as day_type,
+        coalesce(time_of_day, 'all') as time_of_day,
         weather_condition,
         count(distinct weather_date) as n_days
     from {{ ref('dim_weather_hour') }}
-    group by grouping sets ((day_type, weather_condition), (weather_condition))
+    group by grouping sets (
+        (day_type, time_of_day, weather_condition), (time_of_day, weather_condition),
+        (day_type, weather_condition), (weather_condition)
+    )
 
 ),
 
@@ -39,7 +45,8 @@ rolled_up as (
 
     select
         pickup_borough,
-        coalesce(day_type, 'all') as day_type,    -- NULL only on the roll-up over both day types
+        coalesce(day_type, 'all') as day_type,        -- NULL only on the roll-ups over both day types
+        coalesce(time_of_day, 'all') as time_of_day,  -- NULL only on the roll-ups over the whole day
         weather_condition,
 
         cast(sum(n_hours) as bigint) as n_hours,
@@ -63,6 +70,8 @@ rolled_up as (
         cast(sum(tip_fare_amount_sum) filter (where dry_tip_pct is not null) as double) as compared_tip_fares
     from cells
     group by grouping sets (
+        (pickup_borough, day_type, time_of_day, weather_condition),
+        (pickup_borough, time_of_day, weather_condition),
         (pickup_borough, day_type, weather_condition),
         (pickup_borough, weather_condition)
     )
@@ -72,12 +81,14 @@ rolled_up as (
 select
     rolled_up.pickup_borough,
     rolled_up.day_type,
+    rolled_up.time_of_day,
     rolled_up.weather_condition,
     days.n_days,
     rolled_up.n_hours,
     rolled_up.trip_count,
     rolled_up.fare_trip_count,
     rolled_up.tip_trip_count,
+    rolled_up.n_hours < {{ var('min_hours_per_cell') }} as is_low_sample,
     rolled_up.tip_trip_count < {{ var('min_tip_trips') }} as is_tip_low_sample,
 
     observed_trips / nullif(compared_hours, 0) as trips_per_hour,
@@ -94,4 +105,5 @@ select
 from rolled_up
 left join days
     on days.day_type = rolled_up.day_type
+    and days.time_of_day = rolled_up.time_of_day
     and days.weather_condition = rolled_up.weather_condition

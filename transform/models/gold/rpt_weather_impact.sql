@@ -21,6 +21,7 @@ cells as (
         pickup_borough,
         day_type,
         hour_of_day,
+        time_of_day,                              -- the four-hour block the hour belongs to
         weather_condition,
 
         count(*) as n_hours,                      -- observed hours behind this cell: the sample size
@@ -36,7 +37,7 @@ cells as (
         -- Dollar-weighted: all card tips over all card fares, so a few tiny fares cannot swing it.
         cast(sum(tip_amount_sum) as double) / nullif(sum(tip_fare_amount_sum), 0) as tip_pct
     from hourly
-    group by pickup_borough, day_type, hour_of_day, weather_condition
+    group by pickup_borough, day_type, hour_of_day, time_of_day, weather_condition
 
 )
 

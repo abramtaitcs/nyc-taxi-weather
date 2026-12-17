@@ -12,7 +12,8 @@ The page has a filter bar (rain or snow, measure, day type, hours of day, boroug
 and three views:
 
 1. **Which boroughs feel it.** The change vs dry weather by borough.
-2. **When in the day.** The same change as a borough × hour heatmap.
+2. **When in the day.** The same change as a borough × time-of-day heatmap, in four-hour blocks:
+   rain and snow cover too few hours for a reliable number per single hour.
 3. **Borough close-up.** Headline cards and an hour-by-hour profile of dry vs the chosen weather.
 
 Weather colours: orange dry, blue rain, green snow. Changes: green for higher than dry, red for lower,
@@ -66,7 +67,7 @@ Open-Meteo (JSON) ────────┘                                   
 | `fct_trips` | gold | one row per valid trip, with `is_fare_valid` and `is_tip_eligible` | `trip_id` |
 | `mart_borough_hour` | gold | pickup borough x hour, including hours with no trips | both |
 | `rpt_weather_impact` | gold | borough x day type x hour of day x weather condition | those four |
-| `rpt_weather_impact_summary` | gold | borough x day type (or all) x weather condition | those three |
+| `rpt_weather_impact_summary` | gold | borough x day type (or all) x four-hour block (or all) x weather condition | those four |
 
 `trip_id` is an md5 of all 20 source columns, because the source has no trip identifier. The
 loader's `--start` and `--months` set the window: bronze loads only those months, and dbt derives
@@ -160,7 +161,7 @@ then the two day types are added up (`rpt_weather_impact_summary`, day type `all
 
 ## Tests
 
-- **`dbt build`** runs 49 data tests and 2 unit tests: keys, relationships, accepted values, and
+- **`dbt build`** runs 50 data tests and 2 unit tests: keys, relationships, accepted values, and
   singular tests. The singular tests check that:
   - bronze rows equal classified rows;
   - no vendor loses over 10% to rejects;
@@ -172,7 +173,8 @@ then the two day types are added up (`rpt_weather_impact_summary`, day type `all
 - **`run.py smoke`** serves synthetic sources from a local web server. It plants every kind of bad
   record, a known weather effect and a day-type effect (weekends twice as busy, most snow on
   Sundays). It runs the real loader twice, then `dbt build` and the publish step, and asserts every
-  count to the row and every metric to the decimal. Checked by mutation: removing the flex-fare
+  count to the row and every metric to the decimal, overall, per day type and per four-hour block.
+  Checked by mutation: removing the flex-fare
   rule, the rate code 99 rule, the day-type comparison or the holiday calendar makes it fail.
 - **CI** (`.github/workflows/ci.yml`) runs the smoke test, the v2 parse, and a headless check of the
   page on the committed extract, on Ubuntu and Windows.

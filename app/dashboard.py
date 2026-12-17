@@ -34,6 +34,8 @@ MEASURES = {
                   text=lambda v: f"{v:.1%}", label=lambda v: f"{v:+.2f} pts"),
 }
 MIN_BOROUGH_TRIPS, MIN_CELL_TRIPS = 1_000, 50  # below these a number is noise, shown grey
+TIME_OF_DAY = ["00-04", "04-08", "08-12", "12-16", "16-20", "20-24"]  # dbt's four-hour blocks, in order
+TIME_LABELS = ["Night 0–4", "Early 4–8", "Morning 8–12", "Afternoon 12–16", "Evening 16–20", "Late 20–24"]
 
 st.set_page_config(page_title="NYC taxis and weather", page_icon=":material/local_taxi:", layout="wide")
 
@@ -65,6 +67,8 @@ if not (DATA / "rpt_weather_impact.parquet").exists():
     st.stop()
 
 cells, summary, run = load("rpt_weather_impact"), load("rpt_weather_impact_summary"), load("run_summary").iloc[0]
+whole_day = summary[summary.time_of_day == "all"]   # borough bars and headline cards
+blocks = summary[summary.time_of_day != "all"]       # the time-of-day heatmap
 last_day = run.window_end - pd.Timedelta(days=1)
 st.caption(
     f"Yellow taxi pickups, {run.window_start:%d %b %Y} to {last_day:%d %b %Y}: {run.valid_trips:,} trips "
@@ -73,22 +77,21 @@ st.caption(
 )
 
 # ---- Filter bar --------------------------------------------------------------------------------
-by_volume = summary[summary.day_type == "all"].groupby("pickup_borough").trip_count.sum().sort_values(ascending=False)
+by_volume = whole_day[whole_day.day_type == "all"].groupby("pickup_borough").trip_count.sum().sort_values(ascending=False)
 all_boroughs = list(by_volume.index)
 with st.container(border=True):
-    weather_col, measure_col, days_col, hours_col = st.columns([1.1, 1.7, 2.1, 1.6])
+    weather_col, measure_col, days_col = st.columns([1.1, 1.7, 2.1])
     condition = weather_col.segmented_control("Compare with dry", ["rain", "snow"], default="rain", format_func=str.title) or "rain"
     measure = measure_col.segmented_control("Measure", list(MEASURES), default="Trips per hour") or "Trips per hour"
     day_type = days_col.segmented_control("Days", list(DAY_TYPES), default="all", format_func=DAY_TYPES.get) or "all"
-    hours = hours_col.slider("Hours of day", 0, 23, (0, 23))
     boroughs_col, thin_col = st.columns([5, 1.3], vertical_alignment="bottom")
     boroughs = boroughs_col.multiselect(
         "Pickup boroughs", all_boroughs, default=[b for b in all_boroughs if by_volume[b] >= 50_000] or all_boroughs,
         help="Staten Island, EWR and Unknown average under one pickup an hour: their numbers are noise.",
     ) or all_boroughs
     hide_thin = thin_col.toggle("Hide thin samples", value=True,
-                                help=f"Grey out cells with under 3 observed hours or {MIN_CELL_TRIPS} trips, tip cells with under "
-                                     f"500 card trips, and boroughs with under {MIN_BOROUGH_TRIPS:,} trips in the weather type.")
+                                help=f"Grey out numbers built on under 3 observed hours or {MIN_CELL_TRIPS} trips, tips on under 500 "
+                                     f"card trips, and boroughs with under {MIN_BOROUGH_TRIPS:,} trips in the weather type.")
 
 spec = MEASURES[measure]
 order = [b for b in all_boroughs if b in boroughs]
@@ -109,8 +112,8 @@ def with_change(frame: pd.DataFrame) -> pd.DataFrame:
 st.subheader(f"Which boroughs feel the {condition}?")
 st.caption(f"{measure} in {condition} vs dry weather, {DAY_TYPES[day_type].lower()}, all hours. "
            "Green: higher than in dry weather. Red: lower.")
-bars = with_change(summary[(summary.weather_condition == condition) & (summary.day_type == day_type)
-                           & summary.pickup_borough.isin(boroughs)].dropna(subset=[spec["change"]]))
+bars = with_change(whole_day[(whole_day.weather_condition == condition) & (whole_day.day_type == day_type)
+                             & whole_day.pickup_borough.isin(boroughs)].dropna(subset=[spec["change"]]))
 bars["is_thin"] = (bars.trip_count < MIN_BOROUGH_TRIPS) | ((measure == "Tip %") & bars.is_tip_low_sample)
 if hide_thin:
     bars.loc[bars.is_thin, "direction"] = "thin"
@@ -135,40 +138,50 @@ draw(alt.layer(rising.encode(color=colour), falling.encode(color=colour), labels
 
 # ---- 2. When in the day? -----------------------------------------------------------------------
 st.subheader(f"When in the day does {condition} matter?")
-grid = with_change(cells[(cells.weather_condition == condition) & cells.day_type.isin(day_types) & cells.pickup_borough.isin(boroughs)
-                         & cells.hour_of_day.between(*hours)])
-grid["hour_end"] = grid.hour_of_day + 1  # each cell spans [hour, hour + 1) on a continuous axis
+# Four-hour blocks, not single hours: rain fell in 80 hours and snow in 115, so one hour of the day
+# holds only a handful of them. Each block is still compared hour by hour with dry weather.
+grid = with_change(blocks[(blocks.weather_condition == condition) & (blocks.day_type == day_type) & blocks.pickup_borough.isin(boroughs)])
+grid["block"] = grid.time_of_day.map(TIME_OF_DAY.index)  # 0..5, so each cell spans [block, block + 1) on a continuous axis
+grid["block_end"], grid["block_mid"] = grid.block + 1, grid.block + 0.5
+grid["block_label"] = grid.block.map(lambda b: TIME_LABELS[b])
 grid["is_thin"] = grid.is_low_sample | (grid.trip_count < MIN_CELL_TRIPS) | ((measure == "Tip %") & grid.is_tip_low_sample)
+if hide_thin:
+    grid.loc[grid.is_thin, "change_label"] = "too few"
 shown = grid[~grid.is_thin] if hide_thin else grid
-cap = max(shown.change.abs().quantile(0.9) if shown.change.notna().any() else 0, 1e-6)  # colour saturates here; outliers stay readable in tooltips
-st.caption(f"Each cell: {measure.lower()} in {condition} vs dry weather at that hour. Colour saturates at "
-           f"{spec['label'](cap).lstrip('+')} either way. Grey: too few hours or trips to say. Blank: no {condition} at that hour. "
-           "Hover for the numbers.")
+cap = max(shown.change.abs().max() if shown.change.notna().any() else 0, 1e-6)  # the strongest cell gets the full colour
+# Dark text everywhere except on the deep green end; the red end is light enough for dark text.
+grid["text_colour"] = [MUTED if (thin and hide_thin) or pd.isna(v) else ("white" if v > 0.55 * cap else INK)
+                       for v, thin in zip(grid.change, grid.is_thin)]
+st.caption(f"{measure} in {condition} vs dry weather in the same hours, {DAY_TYPES[day_type].lower()}, in four-hour blocks. "
+           f"Grey: too few hours or trips to say. Blank: no {condition} in that block. Hover for the sample behind each cell.")
 cell_base = alt.Chart().encode(
-    x=alt.X("hour_of_day:Q", title="Hour of day (pickup)", scale=alt.Scale(domain=[hours[0], hours[1] + 1], nice=False),
-            axis=alt.Axis(values=[h + 0.5 for h in range(hours[0], hours[1] + 1)], labelExpr="floor(datum.value)", grid=False)),
-    x2="hour_end:Q",
+    x=alt.X("block:Q", title=None, scale=alt.Scale(domain=[0, len(TIME_OF_DAY)], nice=False),
+            axis=alt.Axis(values=[b + 0.5 for b in range(len(TIME_OF_DAY))], grid=False, ticks=False, domain=False, labelFontSize=12,
+                          labelColor=INK, labelExpr=f"{TIME_LABELS}[floor(datum.value)]", orient="top")),
+    x2="block_end:Q",
     y=alt.Y("pickup_borough:N", sort=order, title=None, axis=alt.Axis(labelColor=INK, labelFontSize=13, ticks=False, domain=False)),
-    tooltip=[alt.Tooltip("pickup_borough:N", title="Borough"), alt.Tooltip("day_label:N", title="Days"),
-             alt.Tooltip("hour_of_day:O", title="Hour"), alt.Tooltip("change_label:N", title="Change vs dry"),
+    tooltip=[alt.Tooltip("pickup_borough:N", title="Borough"), alt.Tooltip("block_label:N", title="Time of day"),
+             alt.Tooltip("change_label:N", title="Change vs dry"),
              alt.Tooltip(f"{spec['value']}:Q", title=f"{measure} in {condition}", format=spec["value_fmt"]),
-             alt.Tooltip(f"dry_{spec['value']}:Q", title=f"{measure} when dry", format=spec["value_fmt"]),
-             alt.Tooltip("n_hours:Q", title="Hours"), alt.Tooltip("trip_count:Q", title="Trips", format=",")],
+             alt.Tooltip(f"expected_{spec['value']}:Q", title="Dry weather, same hours", format=spec["value_fmt"]),
+             alt.Tooltip("n_days:Q", title=f"Days with {condition}"), alt.Tooltip("n_hours:Q", title="Hours"),
+             alt.Tooltip("trip_count:Q", title="Trips", format=",")],
 )
-background = cell_base.mark_rect(color=THIN, stroke="white", strokeWidth=2)
+background = cell_base.mark_rect(color=THIN, stroke="white", strokeWidth=3, cornerRadius=4)
 coloured = cell_base.transform_filter("isValid(datum.change)" + (" && !datum.is_thin" if hide_thin else "")).mark_rect(
-    stroke="white", strokeWidth=2).encode(
-    color=alt.Color("change:Q", title="vs dry", legend=alt.Legend(orient="top", format=spec["change_fmt"], gradientLength=220),
-                    scale=alt.Scale(domain=[-cap, 0, cap], range=[DOWN, MIDDLE, UP], clamp=True)),
+    stroke="white", strokeWidth=3, cornerRadius=4).encode(
+    color=alt.Color("change:Q", title=None, legend=None, scale=alt.Scale(domain=[-cap, 0, cap], range=[DOWN, MIDDLE, UP], clamp=True)),
     opacity=alt.condition("datum.is_thin", alt.value(0.45), alt.value(1.0)))
-for kind in day_types:
-    title = alt.TitleParams(DAY_TYPES[kind] if len(day_types) > 1 else "", anchor="start", color=INK, fontSize=13)
-    draw(alt.layer(background, coloured, data=grid[grid.day_type == kind]).properties(height=36 * max(len(order), 1) + 120, title=title))  # the height includes legend, title and axis
+values = cell_base.mark_text(fontSize=13, fontWeight="bold").encode(
+    x=alt.X("block_mid:Q"), text="change_label:N", color=alt.Color("text_colour:N", scale=None))
+draw(alt.layer(background, coloured, values, data=grid).properties(height=52 * max(len(order), 1) + 40))  # height includes the axis
 
 # ---- 3. Borough close-up -----------------------------------------------------------------------
 st.subheader("Borough close-up")
-focus = st.selectbox("Borough", order, index=0, label_visibility="collapsed")
-row = summary[(summary.pickup_borough == focus) & (summary.day_type == day_type) & (summary.weather_condition == condition)]
+focus_col, hours_col = st.columns([2, 3])
+focus = focus_col.selectbox("Borough", order, index=0)
+hours = hours_col.slider("Hours of day in the chart below", 0, 23, (0, 23))
+row = whole_day[(whole_day.pickup_borough == focus) & (whole_day.day_type == day_type) & (whole_day.weather_condition == condition)]
 cards = st.columns(3)
 for card, (name, m) in zip(cards, MEASURES.items()):
     if row.empty or pd.isna(row.iloc[0][m["value"]]) or (name == "Tip %" and row.iloc[0].is_tip_low_sample):
@@ -238,19 +251,20 @@ with st.expander("How to read this page"):
 - **Average fare** is the metered fare. Flex-fare trips are priced differently and are left out; their share rises in snow.
 - **Tip %** is card tips over card fares. Cash tips are never recorded, rate code 99 trips never record a tip, and tips
   larger than the fare are left out.
-- **Thin samples** are greyed: cells with under 3 observed hours or 50 trips, tips with under 500 card trips, boroughs
-  with under 1,000 trips in the weather type. Rain comes from 17 days and snow from 19, so treat single hours with care.
+- **Thin samples** are greyed: numbers built on under 3 observed hours or 50 trips, tips on under 500 card trips,
+  boroughs with under 1,000 trips in the weather type. Rain comes from 17 days and snow from 19, which is why the
+  heatmap uses four-hour blocks and why single hours in the close-up chart need care.
 - **Weather** is one modelled grid point for the whole city. Colours: orange dry, blue rain, green snow; green and red
   mark a rise or a fall vs dry, always printed with a sign.
 """
     )
 with st.expander("The numbers behind the heatmap"):
-    table = grid[["day_label", "pickup_borough", "hour_of_day", spec["value"], f"dry_{spec['value']}", "change_label",
-                  "n_hours", "trip_count", "is_thin"]].sort_values(["day_label", "pickup_borough", "hour_of_day"])
+    table = grid.sort_values(["pickup_borough", "block"])[["pickup_borough", "block_label", spec["value"], f"expected_{spec['value']}",
+                                                           "change_label", "n_days", "n_hours", "trip_count", "is_thin"]]
     st.dataframe(table, hide_index=True, width="stretch", column_config={
-        "day_label": "Days", "pickup_borough": "Borough", "hour_of_day": "Hour",
+        "pickup_borough": "Borough", "block_label": "Time of day",
         spec["value"]: st.column_config.NumberColumn(f"{measure} in {condition}", format="%.3f"),
-        f"dry_{spec['value']}": st.column_config.NumberColumn(f"{measure} when dry", format="%.3f"),
-        "change_label": "Change vs dry", "n_hours": "Hours", "trip_count": "Trips", "is_thin": "Thin sample"})
+        f"expected_{spec['value']}": st.column_config.NumberColumn("Dry weather, same hours", format="%.3f"),
+        "change_label": "Change vs dry", "n_days": "Days", "n_hours": "Hours", "trip_count": "Trips", "is_thin": "Thin sample"})
     st.download_button("Download as CSV", table.to_csv(index=False), file_name=f"weather_{condition}_{measure}.csv".replace(" ", "_"),
                        mime="text/csv")
