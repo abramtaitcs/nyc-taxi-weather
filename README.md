@@ -48,8 +48,8 @@ tip rest on about 1,300 and 900 trips. In the Bronx it is 3.3%: too few to say.
   - The rain comes from 17 days and the snow from 19.
   - Manhattan's weekday snow figure (−51.5%) rests on 7 days, mostly the blizzard's second day
     (23 February) and 26 December.
-  - The default view's strongest cell, Manhattan night rain at +52.5%, rests on 4 nights. With
-    Weekdays selected it reads +94.6%, on 3 nights.
+  - The strongest trips-per-hour cell on the page's time-of-day chart, Manhattan night rain at
+    +52.5%, rests on 4 nights.
   - The holiday weeks (22 December to 2 January) are quiet even when dry. Without them the headline
     barely moves (Manhattan snow −33.0%, rain +7.7%), but weekday snow goes from −51.5% to −65.4%.
   - A storm cuts the supply of cabs as well as demand.
@@ -119,7 +119,7 @@ Open-Meteo (JSON) ────────┘                                   
 | Trips per hour | Every valid trip, including hours with none: realised demand. |
 | Metered fare | Average fare of trips with a meter tariff (rate codes 1 to 6). |
 | Tip % | Card tips over card fares, on metered trips; tips above the fare are left out. |
-| Thin sample | Fewer than 3 days with the weather, or fewer than 500 trips behind the number (500 trips move about 4.5% by chance alone). The page hides these. |
+| Thin sample | Fewer than 3 days with the weather, or fewer than 500 trips behind the number (500 trips move about 4.5% by chance alone). The page hides these, and leaves out a borough that has no number to show. |
 
 The thresholds are dbt vars in `transform/dbt_project.yml`.
 

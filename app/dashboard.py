@@ -29,13 +29,13 @@ TIME_OF_DAY = {"00-04": "Night 0–4", "04-08": "Early 4–8", "08-12": "Morning
                "12-16": "Afternoon 12–16", "16-20": "Evening 16–20", "20-24": "Late 20–24"}
 # Per measure: its columns in the extract, how a change is scaled and written, and the heatmap's colour limit.
 MEASURES = {
-    "Trips per hour": dict(value="trips_per_hour", change="demand_change_vs_dry", thin="is_thin_demand", scale=1,
+    "Trips per hour": dict(value="trips_per_hour", change="demand_change_vs_dry", thin="is_thin_demand", scale=1, counts="trips",
                            axis_fmt=",.0f", change_fmt="+.0%", limit=0.30,
                            text=lambda v: f"{v:,.0f}", label=lambda v: f"{v:+.1%}"),
-    "Metered fare": dict(value="avg_fare", change="avg_fare_change_vs_dry", thin="is_thin_fare", scale=1,
+    "Metered fare": dict(value="avg_fare", change="avg_fare_change_vs_dry", thin="is_thin_fare", scale=1, counts="metered trips",
                          axis_fmt="$.2f", change_fmt="+$.2f", limit=2.0,
                          text=lambda v: f"${v:.2f}", label=lambda v: f"{'+' if v >= 0 else '-'}${abs(v):.2f}"),
-    "Tip %": dict(value="tip_pct", change="tip_pct_change_vs_dry", thin="is_thin_tip", scale=100,  # points
+    "Tip %": dict(value="tip_pct", change="tip_pct_change_vs_dry", thin="is_thin_tip", scale=100, counts="metered card trips",
                   axis_fmt=".1%", change_fmt="+.1f", limit=2.0,
                   text=lambda v: f"{v:.1%}", label=lambda v: f"{v:+.2f} pts"),
 }
@@ -99,6 +99,16 @@ def prepare(frame: pd.DataFrame, conditions: tuple[str, ...]) -> pd.DataFrame:
     return frame
 
 
+def drop_empty_boroughs(frame: pd.DataFrame) -> tuple[pd.DataFrame, str]:
+    """With thin samples hidden, leave out boroughs that have no number to show, and name them instead."""
+    if not hide_thin or frame.empty:
+        return frame, ""
+    has_number = frame.groupby("pickup_borough").shown.transform("any")
+    left_out = [b for b in order if b in set(frame.pickup_borough[~has_number])]
+    note = f" Left out, too few {spec['counts']}: {', '.join(left_out)}." if left_out else ""
+    return frame[has_number], note
+
+
 def tooltip(*extra: alt.Tooltip) -> list[alt.Tooltip]:
     return [alt.Tooltip("pickup_borough:N", title="Borough"), *extra,
             alt.Tooltip("value_text:N", title=measure), alt.Tooltip("change_label:N", title="Change vs dry"),
@@ -109,46 +119,56 @@ borough_axis = alt.Axis(labelColor=INK, labelFontSize=13, ticks=False, domain=Fa
 
 # ---- 1. Which boroughs feel it? ----------------------------------------------------------------
 st.subheader(f"Which boroughs feel the {condition}?")
+bars, left_out = drop_empty_boroughs(prepare(whole_day[whole_day.day_type == day_type], (condition,)))
+bar_rows = [b for b in order if b in set(bars.pickup_borough)]
 st.caption(f"{measure} in {condition} vs dry weather, {DAY_TYPES[day_type].lower()}, all hours of the day. "
-           "Green: higher than when dry. Red: lower.")
-bars = prepare(whole_day[whole_day.day_type == day_type], (condition,))
+           "Green: higher than when dry. Red: lower." + left_out)
 bars["bar"] = bars.change.where(bars.shown, 0)
 span = max(bars.bar.abs().fillna(0).max() if len(bars) else 0, spec["limit"] / 3) * 1.25
 bars["label_at"] = bars.bar + bars.bar.map(lambda v: 1 if v >= 0 else -1) * span * 0.07  # just past the end of the bar
-bar_base = alt.Chart(bars).encode(y=alt.Y("pickup_borough:N", sort=order, title=None, axis=borough_axis),
+bar_base = alt.Chart(bars).encode(y=alt.Y("pickup_borough:N", sort=bar_rows, title=None, axis=borough_axis),
                                   tooltip=tooltip(alt.Tooltip("n_days:Q", title=f"Days with {condition}")))
-draw(alt.layer(
-    bar_base.mark_bar(size=22, cornerRadius=3).encode(
-        x=alt.X("bar:Q", title=None, scale=alt.Scale(domain=[-span, span]), axis=alt.Axis(format=spec["change_fmt"], tickCount=6)),
-        color=alt.condition("datum.bar >= 0", alt.value(UP), alt.value(DOWN))),
-    bar_base.mark_text(fontSize=12, color=INK).encode(x="label_at:Q", text="change_label:N"),
-    alt.Chart(pd.DataFrame({"bar": [0]})).mark_rule(color=MUTED).encode(x="bar:Q"),
-).properties(height=48 * max(len(order), 1) + 30))
+if not bar_rows:
+    st.info("No selected borough has enough trips for this.")
+else:
+    draw(alt.layer(
+        bar_base.mark_bar(size=22, cornerRadius=3).encode(
+            x=alt.X("bar:Q", title=None, scale=alt.Scale(domain=[-span, span]), axis=alt.Axis(format=spec["change_fmt"], tickCount=6)),
+            color=alt.condition("datum.bar >= 0", alt.value(UP), alt.value(DOWN))),
+        bar_base.mark_text(fontSize=12, color=INK).encode(x="label_at:Q", text="change_label:N"),
+        alt.Chart(pd.DataFrame({"bar": [0]})).mark_rule(color=MUTED).encode(x="bar:Q"),
+    ).properties(height=48 * max(len(bar_rows), 1) + 30))
 
 # ---- 2. When in the day? -----------------------------------------------------------------------
 st.subheader(f"When in the day does {condition} matter?")
-n_days = whole_day[(whole_day.day_type == day_type) & (whole_day.weather_condition == condition)].n_days.max()
-st.caption(f"The same comparison in four-hour blocks of the day: {condition} fell on {n_days} days of this kind in the window, "
-           f"too few to say anything about single hours. Grey: too few days or trips. Blank: no {condition} in that block."
-           + (" Fare and tips count metered trips only, which are few in Brooklyn and the Bronx." if measure != "Trips per hour" else ""))
-grid = prepare(blocks[blocks.day_type == day_type], (condition,))
+# Always all days: split by day type, too few rain or snow days remain per block. The 'all' rows still
+# compare weekdays and weekends each with their own dry baseline.
+grid, left_out = drop_empty_boroughs(prepare(blocks[blocks.day_type == "all"], (condition,)))
+grid_rows = [b for b in order if b in set(grid.pickup_borough)]
+n_days = whole_day[(whole_day.day_type == "all") & (whole_day.weather_condition == condition)].n_days.max()
+st.caption(f"{measure} in {condition} vs dry weather in four-hour blocks, over all days: {condition} fell on only {n_days} days, "
+           "too few to split by kind of day or to read single hours. Weekdays and weekends are each still compared with "
+           f"their own dry weather. Blank: no {condition} in that block." + left_out)
 grid["block"] = grid.time_of_day.map(TIME_OF_DAY)
 cell = alt.Chart(grid).encode(
     x=alt.X("block:N", title=None, scale=alt.Scale(domain=list(TIME_OF_DAY.values())),
             axis=alt.Axis(orient="top", labelAngle=0, ticks=False, domain=False, labelColor=INK, labelFontSize=12)),
-    y=alt.Y("pickup_borough:N", sort=order, title=None, axis=borough_axis),
+    y=alt.Y("pickup_borough:N", sort=grid_rows, title=None, axis=borough_axis),
     tooltip=tooltip(alt.Tooltip("block:N", title="Time of day"), alt.Tooltip("n_days:Q", title=f"Days with {condition}")),
 )
 colour = alt.Color("change:Q", scale=alt.Scale(domain=[-spec["limit"], 0, spec["limit"]], range=[DOWN, MIDDLE, UP], clamp=True),
                    legend=alt.Legend(title=f"Change vs dry (colour stops at ±{spec['label'](spec['limit']).lstrip('+')})",
                                      orient="bottom", direction="horizontal", format=spec["change_fmt"], gradientLength=260,
                                      titleColor=MUTED, titleFontWeight="normal", titleLimit=400))
-draw(alt.layer(
-    cell.mark_rect(color=THIN, stroke="white", strokeWidth=3, cornerRadius=4),  # every cell starts grey...
-    cell.transform_filter("datum.shown").mark_rect(stroke="white", strokeWidth=3, cornerRadius=4).encode(color=colour),  # ...shown ones get colour
-    cell.mark_text(fontSize=13, fontWeight="bold").encode(  # white text only on the deep green end
-        text="change_label:N", color=alt.condition(f"datum.shown && datum.change > {0.6 * spec['limit']}", alt.value("white"), alt.value(INK))),
-).properties(height=52 * max(len(order), 1) + 110))
+if not grid_rows:
+    st.info("No selected borough has enough trips for this.")
+else:
+    draw(alt.layer(
+        cell.mark_rect(color=THIN, stroke="white", strokeWidth=3, cornerRadius=4),  # every cell starts grey...
+        cell.transform_filter("datum.shown").mark_rect(stroke="white", strokeWidth=3, cornerRadius=4).encode(color=colour),  # ...shown ones get colour
+        cell.mark_text(fontSize=13, fontWeight="bold").encode(  # white text only on the deep green end
+            text="change_label:N", color=alt.condition(f"datum.shown && datum.change > {0.6 * spec['limit']}", alt.value("white"), alt.value(INK))),
+    ).properties(height=52 * max(len(grid_rows), 1) + 110))
 
 # ---- 3. Borough close-up -----------------------------------------------------------------------
 st.subheader("Borough close-up, hour by hour")
