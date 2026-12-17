@@ -205,18 +205,56 @@ without notice.
 
 ## How agents were used
 
-- **The owner:**
-  - set the scope and approved the plan before any build;
-  - created the repository and deployed the page;
-  - rejected the first page design and set its colours;
-  - spotted that the time-of-day chart was unreadable;
-  - commissioned two independent agent reviews, chose which findings to fix, and checked the work
-    against the brief before the last round of fixes.
-- **The agent (Claude Code):**
-  - proposed the stack, window, rules and metric definitions;
-  - wrote the code;
-  - checked claims against the sources (Parquet footers, links, the weather API's time handling);
-  - tested on synthetic data first, then profiled the real data to find the rule problems above.
-- **The reviews:** two further agent sessions reviewed the work from scratch. Their findings
-  included the day-type confound, the rate code 99 fares and the untested fare and tip comparisons,
-  all now fixed.
+**In short:** I used AI agents to analyse, plan, build and review. I did the verification myself.
+The commits are authored by the agent, which wrote the code; my part was direction and checking. An
+agent's summary never counted as evidence. A query result, a test run or my own check of the source
+did.
+
+**Who did what**
+
+| Delegated to agents | Done myself |
+|---|---|
+| Analysing the brief and drafting a plan with options and trade-offs | Choosing the scope and approving the plan before any code was written |
+| Writing the loader, dbt models, tests, page and docs | Investigating the source connections and the raw data |
+| Profiling the data and proposing rules for bad records | Checking findings against the data before accepting a rule change |
+| Independent reviews by fresh subagents | Deciding which findings to fix, and re-checking the work against the brief |
+| Re-measuring every number in this README | Design calls on the page: the colours, and rejecting a chart that didn't read |
+
+**How I decided.** Agents get breadth and speed: exploring options, drafting, writing code and
+repetitive checking. I keep judgement and accountability: what is true about the data, what a metric
+means, and what ships. Any change that moves a number in the answer needs evidence I can check myself.
+
+**Practices that worked**
+
+1. **Plan before build.** An agent analysed the brief and wrote a plan. Nothing was built until I
+   approved it.
+2. **Evidence, not summaries.** Every claim came with a query, a count or a test run I could rerun.
+3. **Independent subagent reviews.** Two fresh subagents reviewed everything from scratch:
+   - they never saw the builder's reasoning;
+   - they were read-only on the repository and ran experiments in a scratch copy;
+   - they returned ranked findings with evidence.
+
+   The main agent then re-verified each claim before fixing it.
+4. **Tests that are tested.** For the key rules, a mutation check put the bug back and confirmed
+   that a test fails.
+5. **Synthetic data first, real data second.** Fixtures with planted defects proved the pipeline;
+   profiling the real data then showed which assumptions were wrong.
+6. **Check against the brief at milestones.** Re-reading the brief before the last round moved effort
+   to what is scored: the gaps section, what was rejected, and keeping the code small.
+7. **Small and explainable.** I have to explain every line, so simple beat clever. The page went
+   from 270 lines to 208 in the last round.
+8. **A written handoff between sessions,** holding measured facts and one rule: never fabricate a
+   result.
+
+**What the agents got wrong, and what caught it**
+
+| Mistake | Caught by |
+|---|---|
+| The first duration rule rejected vendor 7's entire feed | Profiling the real data |
+| "All days" numbers compared weekend snow with weekday dry weather | Subagent review 1 |
+| An ignore rule would have kept the page's data out of git | Subagent review 1 |
+| Rate code 99 trips counted in the metered fare, and no test on the fare and tip comparison | Subagent review 2 |
+| A time-of-day chart that was mostly greyed out | My own review of the page |
+
+Every one of these ran without error and produced a plausible number. That is why the verification
+steps exist.
