@@ -1,0 +1,6 @@
+# Used by Streamlit Community Cloud, which reads this file before the root uv.lock: the page needs only these.
+# Same versions as uv.lock.
+streamlit==1.68.0
+altair==6.4.0
+pandas==3.1.2
+pyarrow==26.0.1
