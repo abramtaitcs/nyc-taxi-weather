@@ -4,6 +4,7 @@ profile: nyc_taxi_weather
 
 model-paths: ["models"]
 seed-paths: ["seeds"]
+analysis-paths: ["analyses"]
 test-paths: ["tests"]
 macro-paths: ["macros"]
 
@@ -17,8 +18,8 @@ vars:
   max_tip_share_of_fare: 1.0  # a tip above this share of the fare stays a trip but is left out of the tip metric
   rain_mm_per_hour: 0.2   # at least this much rain in the hour makes it a "rain" hour
   snow_cm_per_hour: 0.1   # at least this much snowfall in the hour makes it a "snow" hour (wins over rain)
-  min_hours_per_cell: 3   # report cells built on fewer observed hours than this are flagged as low sample
-  min_tip_trips: 500      # a tip percentage built on fewer card trips than this is flagged as low sample
+  min_days: 3             # a comparison resting on fewer days with the weather than this is flagged thin
+  min_trips: 500          # ...or on fewer trips behind the measure: a count of 500 moves about 4.5% by chance alone
 
 models:
   nyc_taxi_weather:

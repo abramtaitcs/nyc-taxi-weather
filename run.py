@@ -50,6 +50,7 @@ TASKS = {
     "build": "dbt build: seeds, models, data tests and unit tests",
     "publish": "export the small gold extract the page reads",
     "profile": "print the data-quality findings for the trip data",
+    "intensity": "print how the change in trips depends on how hard it rains or snows",
     "docs": "generate the dbt documentation site",
     "dashboard": "open the analytics page in a browser",
     "smoke": "offline end-to-end run on synthetic data with planted bad records",
@@ -74,6 +75,8 @@ def main() -> None:
         publish()
     elif args.task == "profile":
         run(tool("dbt"), "show", "--select", "dq_trips_profile", "--limit", "100", *DBT_ARGS)
+    elif args.task == "intensity":
+        run(tool("dbt"), "show", "--select", "weather_intensity", "--limit", "100", *DBT_ARGS)
     elif args.task == "docs":
         run(tool("dbt"), "docs", "generate", *DBT_ARGS)
         print("\nOpen the site with: uv run dbt docs serve --project-dir transform --profiles-dir transform")

@@ -12,12 +12,12 @@ flagged as (
 
     select
         *,
-        -- By definition the fare metric is the METERED fare, so flex-fare trips (payment_type 0) are
-        -- left out: they carry no rate code (no meter tariff) and are priced differently. Their share
-        -- rises in snow; that shift is a weather effect too, reported separately in the README.
+        -- The fare metric is the METERED fare: trips with a meter tariff (rate codes 1 to 6). That
+        -- leaves out flex fares (no rate code at all) and rate code 99 (vendor 1's outer-borough
+        -- trips at about $4 a mile with no surcharges), which are both priced differently.
         fare_amount > 0
         and fare_amount <= {{ var('max_fare_amount') }}
-        and payment_type is distinct from 0 as is_fare_valid
+        and coalesce(rate_code_id, 0) between 1 and 6 as is_fare_valid  -- flex fares have no rate code: NULL becomes false
     from trips
 
 )
@@ -39,12 +39,10 @@ select
     tip_amount,
     total_amount,
     is_fare_valid,
-    -- Only trips whose tip is really recorded can say anything about tipping: card payments, but
-    -- not rate code 99 (vendor 1 records a zero tip on 99.99% of them), and not a tip above the
-    -- max_tip_share_of_fare var (implausible values such as $294.50 on a $3 fare).
+    -- Only trips whose tip is really recorded can say anything about tipping: metered card payments
+    -- (cash tips are never recorded), with a tip between zero and max_tip_share_of_fare of the fare
+    -- (above it are implausible values such as $294.50 on a $3 fare).
     is_fare_valid
     and payment_type = 1
-    and rate_code_id is distinct from 99
-    and tip_amount >= 0
-    and tip_amount <= fare_amount * {{ var('max_tip_share_of_fare') }} as is_tip_eligible
+    and tip_amount between 0 and fare_amount * {{ var('max_tip_share_of_fare') }} as is_tip_eligible
 from flagged

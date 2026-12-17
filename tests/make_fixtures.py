@@ -223,11 +223,15 @@ def build(mirror: Path) -> dict:
             hours = sum(1 for hour in window_hours() if condition(hour) == weather)
             selected = [t for t in trips if t["_borough"] == borough and t["_weather"] == weather]
             cards = [t for t in selected if t["payment_type"] == 1]
+            metered = [t for t in selected if t["payment_type"] != 0]
             summary[f"{borough}|{weather}"] = {
                 "n_hours": hours,
                 "trip_count": len(selected),
-                "avg_fare": FARE[weather] if [t for t in selected if t["payment_type"] != 0] else None,
+                "avg_fare": FARE[weather] if metered else None,
                 "tip_pct": TIP_SHARE[weather] if cards else None,
+                # vs dry weather in the same hours: the planted effect is the same in every hour
+                "avg_fare_change": FARE[weather] - FARE["dry"] if metered else None,
+                "tip_pct_change": TIP_SHARE[weather] - TIP_SHARE["dry"] if cards else None,
             }
 
     def month_file(pickup: datetime) -> str:
@@ -254,8 +258,9 @@ def build(mirror: Path) -> dict:
         trip["trip_distance"] = 300000.0
     for trip in cards[15:20]:
         trip["passenger_count"] = 0
-    for trip in cards[20:26]:  # like the real feed, a rate code 99 card trip never carries a tip: out of the tip metric only
+    for trip in cards[20:26]:  # like the real feed: no tip, a different price, so out of the fare and tip metrics
         trip["RatecodeID"] = 99
+        trip["fare_amount"] = 33.5
         trip["tip_amount"] = 0.0
     for trip in cards[26:28]:
         trip["tip_amount"] = -1.0  # a negative tip on a normal fare: out of the tip metric only

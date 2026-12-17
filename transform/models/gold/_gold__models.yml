@@ -78,14 +78,15 @@ models:
                 severity: warn
       - name: is_fare_valid
         description: >
-          The fare is above zero, at most max_fare_amount, and not a flex fare (payment_type 0, which
-          has no meter tariff and is priced differently). Only these trips feed the average fare.
+          A metered fare: rate code 1 to 6 (a meter tariff), above zero and at most max_fare_amount.
+          Leaves out flex fares (no rate code) and rate code 99 (vendor 1's outer-borough trips at about
+          $4 a mile with no surcharges), which are priced differently. Only these trips feed the average fare.
         data_tests: [not_null]
       - name: is_tip_eligible
         description: >
-          A card payment with a valid fare, not rate code 99, and a tip between zero and
+          A metered card trip (is_fare_valid and payment_type 1) with a tip between zero and
           max_tip_share_of_fare times the fare. Only these trips feed the tip percentage: cash tips
-          are never recorded, and rate code 99 card trips never carry one.
+          are never recorded.
         data_tests: [not_null]
 
   - name: mart_borough_hour
@@ -119,41 +120,50 @@ models:
       mostly-weekend snow with mostly-weekday dry weather.
     columns:
       - name: n_hours
-        description: Number of observed hours in the cell. Small cells are noise; see is_low_sample.
+        description: Observed hours in the cell. In an hour-of-day cell each is on a different day.
       - name: trips_per_hour
         description: "Demand: average valid trips per hour, counting hours with no trips."
       - name: avg_fare
         description: >
-          Average metered fare in dollars, over trips with a usable fare (is_fare_valid). Flex-fare
-          trips are excluded by definition: they have no meter tariff and are priced differently.
+          Average metered fare in dollars, over trips with a usable fare (is_fare_valid: rate codes 1 to 6).
       - name: tip_pct
         description: >
-          Card tips divided by card fares (0.20 = 20%), over tip-eligible trips only: card payments,
-          not rate code 99, tip between zero and max_tip_share_of_fare times the fare.
+          Card tips divided by card fares (0.20 = 20%), over tip-eligible trips only (is_tip_eligible).
       - name: demand_change_vs_dry
         description: trips_per_hour relative to dry weather in the same slot (-0.20 = 20% fewer).
-      - name: is_low_sample
-        description: True when n_hours is below the min_hours_per_cell var.
-      - name: is_tip_low_sample
-        description: True when tip_trip_count is below the min_tip_trips var; the tip percentage is then noise.
+      - name: is_thin_demand
+        description: True when the weather fell on fewer than min_days days, or fewer than min_trips trips are behind the number.
+      - name: is_thin_fare
+        description: As is_thin_demand, counting fare_trip_count.
+      - name: is_thin_tip
+        description: As is_thin_demand, counting tip_trip_count.
 
   - name: rpt_weather_impact_summary
     description: >
       Headline comparison. Grain: pickup borough x day type ('weekday', 'weekend_or_holiday' or
-      'all') x time of day (a four-hour block, or 'all') x weather condition. Each condition is compared with what dry weather produces in the
-      same hours of day on the same day type (observed vs expected), so the result is not distorted
-      by when in the day or week the weather happened. 'all' sums both day types, each against its
-      own baseline.
+      'all') x time of day (a four-hour block, or 'all') x weather condition. Each condition is
+      compared with what dry weather produces in the same hours of day on the same day type
+      (observed vs expected), so the result is not distorted by when in the day or week the weather
+      happened. 'all' sums the parts, each against its own baseline.
     columns:
       - name: time_of_day
         description: "A four-hour block of the day ('00-04' ... '20-24'), or 'all' for the whole day."
       - name: n_days
         description: Distinct days with this weather condition. One storm spans many hours, so this is the real sample size.
-      - name: is_low_sample
-        description: True when n_hours is below the min_hours_per_cell var.
+      - name: is_thin_demand
+        description: True when the weather fell on fewer than min_days days, or fewer than min_trips trips are behind the number.
+      - name: is_thin_fare
+        description: As is_thin_demand, counting fare_trip_count.
+      - name: is_thin_tip
+        description: As is_thin_demand, counting tip_trip_count.
       - name: demand_change_vs_dry
         description: Observed trips divided by the trips dry weather would have produced in the same hours, minus 1.
       - name: avg_fare_change_vs_dry
         description: Observed average fare minus the dry-weather average for the same hours, in dollars.
       - name: tip_pct_change_vs_dry
         description: Observed tip percentage minus the dry-weather percentage for the same hours (0.01 = one point).
+
+  - name: rpt_run_summary
+    description: >
+      One row of context for the page: the loaded window, valid trips, rejected records, load time,
+      and the dbt vars behind the weather conditions and thin-sample flags.

@@ -88,8 +88,10 @@ select
     rolled_up.trip_count,
     rolled_up.fare_trip_count,
     rolled_up.tip_trip_count,
-    rolled_up.n_hours < {{ var('min_hours_per_cell') }} as is_low_sample,
-    rolled_up.tip_trip_count < {{ var('min_tip_trips') }} as is_tip_low_sample,
+    -- Thin samples, one flag per measure: too few days with this weather, or too few trips behind the measure.
+    days.n_days < {{ var('min_days') }} or rolled_up.trip_count < {{ var('min_trips') }} as is_thin_demand,
+    days.n_days < {{ var('min_days') }} or rolled_up.fare_trip_count < {{ var('min_trips') }} as is_thin_fare,
+    days.n_days < {{ var('min_days') }} or rolled_up.tip_trip_count < {{ var('min_trips') }} as is_thin_tip,
 
     observed_trips / nullif(compared_hours, 0) as trips_per_hour,
     expected_trips / nullif(compared_hours, 0) as expected_trips_per_hour,

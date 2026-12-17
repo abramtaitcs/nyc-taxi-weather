@@ -21,16 +21,7 @@ EXTRACT_DIR = Path(os.environ.get("EXTRACT_DIR", "app/data"))
 EXTRACTS = {
     "rpt_weather_impact": "select * from gold.rpt_weather_impact",
     "rpt_weather_impact_summary": "select * from gold.rpt_weather_impact_summary",
-    # One row of context for the page header: what was loaded and how much was rejected.
-    "run_summary": """
-        select
-            window_start,
-            window_end,
-            (select count(*) from gold.fct_trips) as valid_trips,
-            (select count(*) from silver.trips_rejected) as rejected_records,
-            (select max(_loaded_at) from bronze.yellow_trips) as loaded_at
-        from silver.int_load_window
-    """,
+    "run_summary": "select * from gold.rpt_run_summary",  # one row of context for the page header
 }
 
 

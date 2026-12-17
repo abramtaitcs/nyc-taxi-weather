@@ -43,8 +43,11 @@ cells as (
 
 select
     cells.*,
-    n_hours < {{ var('min_hours_per_cell') }} as is_low_sample,
-    tip_trip_count < {{ var('min_tip_trips') }} as is_tip_low_sample,
+    -- Thin samples, one flag per measure: too few days with this weather, or too few trips behind
+    -- the measure. In an hour-of-day cell each observed hour is on a different day, so n_hours counts days.
+    n_hours < {{ var('min_days') }} or trip_count < {{ var('min_trips') }} as is_thin_demand,
+    n_hours < {{ var('min_days') }} or fare_trip_count < {{ var('min_trips') }} as is_thin_fare,
+    n_hours < {{ var('min_days') }} or tip_trip_count < {{ var('min_trips') }} as is_thin_tip,
 
     max(trips_per_hour) filter (where weather_condition = 'dry') over same_slot as dry_trips_per_hour,
     max(avg_fare) filter (where weather_condition = 'dry') over same_slot as dry_avg_fare,

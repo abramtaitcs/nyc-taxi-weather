@@ -112,18 +112,23 @@ def check(planted: dict) -> list[str]:
     print("\nPlanted weather effect, read from the published extract (what the page shows)")
     extract = sql_path(WORK / "extract" / "rpt_weather_impact_summary.parquet")
     rows = con.execute(f"""
-        select pickup_borough || '|' || weather_condition, n_hours, trip_count, avg_fare, tip_pct, demand_change_vs_dry
+        select pickup_borough || '|' || weather_condition, n_hours, trip_count, avg_fare, tip_pct, demand_change_vs_dry,
+               avg_fare_change_vs_dry, tip_pct_change_vs_dry
         from '{extract}' where day_type = 'all' and time_of_day = 'all'
     """).fetchall()
     reported = {key: rest for key, *rest in rows}
     for key, wanted in planted["summary"].items():
-        n_hours, trip_count, avg_fare, tip_pct, demand_change = reported[key]
+        n_hours, trip_count, avg_fare, tip_pct, demand_change, fare_change, tip_change = reported[key]
         expect(f"{key} hours", n_hours, wanted["n_hours"])
         expect(f"{key} trips", trip_count, wanted["trip_count"])
         if wanted["avg_fare"] is not None:
             expect(f"{key} average fare", avg_fare, wanted["avg_fare"])
         if wanted["tip_pct"] is not None:
             expect(f"{key} tip share", tip_pct, wanted["tip_pct"])
+        if wanted["avg_fare_change"] is not None:
+            expect(f"{key} average fare change vs dry", fare_change, wanted["avg_fare_change"])
+        if wanted["tip_pct_change"] is not None:
+            expect(f"{key} tip share change vs dry", tip_change, wanted["tip_pct_change"])
         if key in EXPECTED_DEMAND_CHANGE:
             expect(f"{key} demand change vs dry", demand_change, EXPECTED_DEMAND_CHANGE[key])
 
