@@ -5,7 +5,18 @@ trips, the taxi zone lookup and hourly weather into DuckDB. dbt models them in b
 gold layers. A one-page Streamlit view answers: **how does weather affect taxi demand, average fare
 and tip percentage, by pickup borough and hour of day?**
 
-Analytics page: _hosted link to be added_ (or run it locally, below).
+**Analytics page: https://nyc-taxi-weather-abram.streamlit.app/** (on Streamlit's free tier an idle
+app sleeps; the first visit may show a short wake-up screen).
+
+The page has a filter bar (rain or snow, measure, day type, hours of day, boroughs, thin samples)
+and three views:
+
+1. **Which boroughs feel it.** The change vs dry weather by borough.
+2. **When in the day.** The same change as a borough × hour heatmap.
+3. **Borough close-up.** Headline cards and an hour-by-hour profile of dry vs the chosen weather.
+
+Weather colours: orange dry, blue rain, green snow. Changes: green for higher than dry, red for lower,
+always printed with a sign.
 
 ## Quick start
 
@@ -25,7 +36,7 @@ uv run python run.py dashboard
 2. `run.py all` downloads about 197 MB, loads bronze, then runs `dbt build` (models and tests) and
    the publish step. After the download it takes well under a minute, and a second run downloads
    nothing.
-3. `run.py dashboard` opens the page.
+3. `run.py dashboard` opens the page locally.
 
 Other tasks: `run.py profile` prints the data-quality findings; `run.py smoke` runs the offline
 end-to-end test on synthetic data (about 10 seconds); `run.py docs` builds the dbt docs site with

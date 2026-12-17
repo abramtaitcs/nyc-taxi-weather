@@ -7,10 +7,12 @@ exposures:
     label: Weather and taxi demand page
     type: dashboard
     maturity: low
+    url: https://nyc-taxi-weather-abram.streamlit.app/
     description: >
       One-page Streamlit view (app/dashboard.py) answering: how does weather affect taxi demand,
       average fare and tip percentage, by pickup borough and hour of day? It reads only the
-      Parquet extract of these two views written by el/publish.py.
+      Parquet extract written by el/publish.py: these two views, plus a one-row run summary built
+      from fct_trips, trips_rejected, int_load_window and bronze.yellow_trips.
     depends_on:
       - ref('rpt_weather_impact')
       - ref('rpt_weather_impact_summary')
