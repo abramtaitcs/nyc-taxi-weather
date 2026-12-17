@@ -1,0 +1,7 @@
+# Page theme, read locally and by Streamlit Community Cloud (it must sit at the repo root).
+# Light only: the chart colours were checked against a white surface.
+[theme]
+base = "light"
+primaryColor = "#2b3a4a"   # neutral ink for the controls: no hue that already means a weather type or a sign
+greenColor = "#117a58"     # a rise vs dry weather (same green as the charts)
+redColor = "#c93c37"       # a fall vs dry weather (a darker step of the charts' red, readable as text)
