@@ -74,6 +74,8 @@ def download(url: str, dest: Path, *, params: dict | None = None, force: bool = 
             with requests.get(
                 url, params=params, headers={"User-Agent": USER_AGENT}, stream=True, timeout=60
             ) as response:
+                if not response.ok:
+                    response.content  # read the (small) error body now, so the error below can quote it
                 response.raise_for_status()
                 digest = hashlib.sha256()
                 size = 0
@@ -95,7 +97,10 @@ def download(url: str, dest: Path, *, params: dict | None = None, force: bool = 
         except requests.RequestException as error:
             status = getattr(error.response, "status_code", None)
             if attempt == attempts or (status is not None and status not in RETRYABLE_STATUS):
-                raise
+                # Say why the server refused: for example Open-Meteo's free tier answers 429 with
+                # "Daily API request limit exceeded" once one IP address has used its daily quota.
+                reason = error.response.text[:300] if error.response is not None else ""
+                raise SystemExit(f"Download failed: {url}\n  {error}\n  {reason}".rstrip()) from error
             wait_seconds = 2**attempt
             print(f"  attempt {attempt} failed ({error}); retrying in {wait_seconds}s")
             time.sleep(wait_seconds)
