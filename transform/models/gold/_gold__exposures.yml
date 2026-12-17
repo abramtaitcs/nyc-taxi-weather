@@ -15,4 +15,4 @@ exposures:
       - ref('rpt_weather_impact')
       - ref('rpt_weather_impact_summary')
     owner:
-      name: Repository owner
+      name: abramtaitcs

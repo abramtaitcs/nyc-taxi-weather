@@ -14,7 +14,7 @@ below works unchanged in bash, zsh, PowerShell and cmd.exe, which is why there i
 runner (`run.py`) and no Makefile.
 
 ```bash
-git clone https://github.com/<owner>/nyc-taxi-weather.git
+git clone https://github.com/abramtaitcs/nyc-taxi-weather.git
 cd nyc-taxi-weather
 uv sync --frozen
 uv run python run.py all
