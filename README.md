@@ -1,29 +1,56 @@
 # NYC taxis and weather
 
-A small end-to-end pipeline on public NYC data. A Python loader pulls three months of yellow taxi
-trips, the taxi zone lookup and hourly weather into DuckDB. dbt models them in bronze, silver and
-gold layers. A one-page Streamlit view answers: **how does weather affect taxi demand, average fare
-and tip percentage, by pickup borough and hour of day?**
+**How does weather affect NYC yellow taxi demand, average fare and tip percentage, by pickup borough
+and hour of day?** A Python loader pulls three months of trips (December 2025 to February 2026), the
+taxi zone lookup and hourly weather into DuckDB. dbt models them in bronze, silver and gold layers,
+and a one-page Streamlit app shows the answer.
 
-**Analytics page: https://nyc-taxi-weather-abram.streamlit.app/** (on Streamlit's free tier an idle
-app sleeps; the first visit may show a short wake-up screen).
+**Live page: https://nyc-taxi-weather-abram.streamlit.app/** (Streamlit's free tier puts idle apps to
+sleep, so the first visit may show a short wake-up screen.)
 
-The page has a filter bar (rain or snow, measure, day type, hours of day, boroughs, thin samples)
-and three views:
+[![ci](https://github.com/abramtaitcs/nyc-taxi-weather/actions/workflows/ci.yml/badge.svg)](https://github.com/abramtaitcs/nyc-taxi-weather/actions/workflows/ci.yml)
 
-1. **Which boroughs feel it.** The change vs dry weather by borough.
-2. **When in the day.** The same change as a borough × time-of-day heatmap, in four-hour blocks:
-   rain and snow cover too few hours for a reliable number per single hour.
-3. **Borough close-up.** Headline cards and an hour-by-hour profile of dry vs the chosen weather.
+## The answer
 
-Weather colours: orange dry, blue rain, green snow. Changes: green for higher than dry, red for lower,
-always printed with a sign.
+Each rain or snow hour is compared with **dry weather in the same borough, hour of day and kind of
+day** (weekday, or weekend and holiday). The table covers all days and all hours.
 
-## Quick start
+| Pickup borough | Trips per hour, rain | Trips per hour, snow | Metered fare, snow | Tip %, snow |
+|---|---|---|---|---|
+| Manhattan (86% of trips) | **+6.8%** | **−31.9%** | −$0.54 | +0.4 pts |
+| Queens (9%) | +3.2% | **−31.1%** | +$0.23 | −0.4 pts |
+| Brooklyn (4%) | −5.5% | −16.6% | −$0.20 | +0.1 pts |
+| Bronx (1%) | −4.9% | −8.0% | too few trips | too few trips |
 
-Prerequisites: [git](https://git-scm.com/) and [uv](https://docs.astral.sh/uv/). Each command
-below works unchanged in bash, zsh, PowerShell and cmd.exe, which is why there is a Python task
-runner (`run.py`) and no Makefile.
+- **Snow removes about a third of trips** in Manhattan and Queens. The drop is largest in the
+  afternoon and evening (Manhattan −37.5% from 12:00 to 16:00) and smallest early in the morning
+  (−16.3% from 04:00 to 08:00).
+- **Rain adds trips in Manhattan,** +11.3% on weekdays. By time of day the lift is clearest in the
+  afternoon (+13.0% from 12:00 to 16:00, over 7 days).
+- **How hard it falls matters more than whether it falls:**
+
+  | Hour's weather | Manhattan | Queens |
+  |---|---|---|
+  | Light snow (under 0.5 cm an hour) | −16.6% | −18.1% |
+  | Moderate snow (0.5 to 1 cm) | −45.2% | −40.0% |
+  | Heavy snow (1 cm or more) | −57.6% | −55.5% |
+  | Light rain (under 1 mm an hour) | −0.6% | −0.8% |
+  | Heavy rain (1 mm or more) | +17.6% | +8.5% |
+
+- **Fares and tips barely move.** Metered fares change by 60 cents or less and tips by under a
+  point. But riders book differently in snow: flex fares rise from 28.9% to 40.2% of trips. With
+  flex fares counted, Manhattan's snow fare change is +$0.40 instead of −$0.54.
+- **Limits.**
+  - The rain comes from 17 days and the snow from 19.
+  - Manhattan's weekday snow figure (−51.5%) rests on 7 days, mostly the blizzard's second day
+    (23 February) and 26 December.
+  - The page's strongest cell, Manhattan night rain at +52.5%, rests on 4 nights.
+  - A storm cuts the supply of cabs as well as demand.
+
+## Run it
+
+You need [git](https://git-scm.com/) and [uv](https://docs.astral.sh/uv/). These five commands work
+the same in bash, zsh, PowerShell and cmd.exe:
 
 ```bash
 git clone https://github.com/abramtaitcs/nyc-taxi-weather.git
@@ -33,15 +60,17 @@ uv run python run.py all
 uv run python run.py dashboard
 ```
 
-1. `uv sync --frozen` creates the Python 3.11 to 3.13 environment from the lockfile.
-2. `run.py all` downloads about 197 MB, loads bronze, then runs `dbt build` (models and tests) and
-   the publish step. After the download it takes well under a minute, and a second run downloads
-   nothing.
-3. `run.py dashboard` opens the page locally.
+| Command | What it does |
+|---|---|
+| `run.py all` | Downloads about 197 MB, loads bronze, runs `dbt build` (models and tests), then publishes the page's extract. It takes under a minute after the download; a second run downloads nothing. |
+| `run.py dashboard` | Opens the page locally. |
+| `run.py smoke` | Offline end-to-end test on synthetic data, about 10 seconds. |
+| `run.py profile` | Prints the data-quality findings. |
+| `run.py intensity` | Prints the "how hard it falls" table. |
+| `run.py docs` | Builds the dbt docs site, with lineage. |
 
-Other tasks: `run.py profile` prints the data-quality findings; `run.py smoke` runs the offline
-end-to-end test on synthetic data (about 10 seconds); `run.py docs` builds the dbt docs site with
-lineage. `uv run python run.py --help` lists every task.
+The weather API is free for non-commercial use but limits requests per IP address per day. If it
+refuses, the loader prints its reason. Try again later or from another network.
 
 ## How it works
 
@@ -52,153 +81,142 @@ Open-Meteo (JSON) ────────┘                                   
    silver: int_load_window, int_yellow_trips_classified ─> stg_yellow_trips + trips_rejected,
            dq_trips_profile, stg_taxi_zones, stg_weather_hourly
    gold:   dim_zone, dim_weather_hour, fct_trips ─> mart_borough_hour
-           ─> rpt_weather_impact ─> rpt_weather_impact_summary
+           ─> rpt_weather_impact, rpt_weather_impact_summary, rpt_run_summary
                                                                │
-   el/publish.py ─> app/data/*.parquet (about 80 KB) ─> app/dashboard.py (Streamlit)
+   el/publish.py ─> app/data/*.parquet (110 KB) ─> app/dashboard.py (Streamlit)
 ```
 
-| Model | Layer | Grain | Key |
+| Model | Layer | One row per | Key |
 |---|---|---|---|
-| `bronze.*` | bronze | as delivered, plus source file and load time; declared as dbt sources | none |
-| `int_yellow_trips_classified` | silver | one row per bronze trip row, with `reject_reason` (NULL means valid) | none |
-| `stg_yellow_trips` / `trips_rejected` | silver | the valid and rejected halves of the table above | `trip_id` / none |
-| `stg_weather_hourly` | silver | one row per New York hour of the window | `weather_hour` |
-| `dim_zone`, `dim_weather_hour` | gold | one row per zone; one row per hour (weather + calendar) | `location_id`, `weather_hour` |
-| `fct_trips` | gold | one row per valid trip, with `is_fare_valid` and `is_tip_eligible` | `trip_id` |
-| `mart_borough_hour` | gold | pickup borough x hour, including hours with no trips | both |
-| `rpt_weather_impact` | gold | borough x day type x hour of day x weather condition | those four |
-| `rpt_weather_impact_summary` | gold | borough x day type (or all) x four-hour block (or all) x weather condition | those four |
+| `bronze.*` | bronze | row as delivered, plus source file and load time (dbt sources) | none |
+| `int_yellow_trips_classified` | silver | bronze trip row, with `reject_reason` (NULL means valid) | none |
+| `stg_yellow_trips` / `trips_rejected` | silver | the valid and the rejected rows of the table above | `trip_id` / none |
+| `stg_weather_hourly` | silver | New York hour of the window | `weather_hour` |
+| `dim_zone`, `dim_weather_hour` | gold | zone; hour (weather, calendar, four-hour block) | `location_id`, `weather_hour` |
+| `fct_trips` | gold | valid trip, with `is_fare_valid` and `is_tip_eligible` | `trip_id` |
+| `mart_borough_hour` | gold | pickup borough and hour, including hours with no trips | both |
+| `rpt_weather_impact` | gold | borough, day type, hour of day, weather | those four |
+| `rpt_weather_impact_summary` | gold | borough, day type (or all), four-hour block (or all), weather | those four |
 
-`trip_id` is an md5 of all 20 source columns, because the source has no trip identifier. The
-loader's `--start` and `--months` set the window: bronze loads only those months, and dbt derives
-the window from the loaded file names.
+- **`trip_id`** is an md5 of all 20 source columns, because the source has no trip identifier.
+- **The window** is set by the loader's `--start` and `--months`: bronze loads only those months.
+- **The page** reads only the published extract and does no arithmetic. Every number, flag and
+  threshold comes from dbt.
+
+## Definitions
+
+| Term | Meaning |
+|---|---|
+| Snow / rain / dry hour | At least 0.1 cm of snow fell in the hour; otherwise at least 0.2 mm of rain; otherwise dry. Weather is one modelled grid point for the whole city. |
+| Change vs dry | Observed value against dry weather in the same borough, hour of day and day type. "All days" and "all hours" add the parts up, each against its own baseline. |
+| Trips per hour | Every valid trip, including hours with none: realised demand. |
+| Metered fare | Average fare of trips with a meter tariff (rate codes 1 to 6). |
+| Tip % | Card tips over card fares, on metered trips; tips above the fare are left out. |
+| Thin sample | Fewer than 3 days with the weather, or fewer than 500 trips behind the number (500 trips move about 4.5% by chance alone). The page hides these. |
+
+The thresholds are dbt vars in `transform/dbt_project.yml`.
 
 ## What the data contained
 
-11,429,761 rows loaded. 116,206 (1.02%) are rejected to `trips_rejected` with a reason, and none is
-deleted. 11,313,555 valid trips remain. The rule is: reject a row only if it is not a separate trip
-inside the window. Keep everything else, and leave a field out of the metric it would distort.
+11,429,761 rows were loaded. 116,206 (1.02%) were rejected to `trips_rejected` with a reason, and
+none was deleted. 11,313,555 valid trips remain.
+
+**The principle:** reject a row only if it is not a separate trip inside the window. Keep every other
+odd row as demand, and leave it out only of the measure it would distort.
 
 | Finding | Rows | Handling |
 |---|---|---|
-| Negative amounts (reversal rows: disputes, no-charge, cash) | 116,193 | Rejected. 89.5% exactly mirror a kept trip, which stays. |
+| Negative amounts: reversal rows for disputes, no-charge and cash | 116,193 | Rejected. 89.5% exactly mirror a kept trip. |
 | Pickup outside the window; exact duplicates | 13; 0 | Rejected. |
-| Wrong dropoff time: equal to pickup, which is every one of vendor 7's 142,362 trips | 143,683 | Kept, with `trip_minutes` NULL. Distances and fares are normal. |
-| Wrong dropoff time: over 12 hours (1,331 of them at 23 hours, 98% short vendor 2 rides) or before pickup | 2,750; 4 | Kept, with `trip_minutes` NULL. No metric uses duration. |
-| Flex-fare trips (`payment_type` 0): exactly the 28.9% of rows with five null fields | 3,306,764 | Kept for demand. Not in the average *metered* fare: no rate code, and $26.79 on average against $20.11 for card. |
-| Card trips with rate code 99 (99.9% vendor 1; 25% of Brooklyn and 46% of Bronx trips) | 328,634 | Kept. Not in tips: 99.99% record a tip of zero. |
-| Tip larger than the fare (for example $294.50 on a $3.00 fare) | 13,370 | Kept. Not in tips. |
-| Fare zero or above $500 | 5,168; 173 | Kept. Not in fare or tips. |
-| Zero distance, zero passengers, unknown pickup zone | 392,890; 46,412; 18,198 | Kept. Still trips, so still demand. |
+| Dropoff equal to pickup: every one of vendor 7's 142,362 trips | 143,683 | Kept, with no duration. Distances and fares are normal. |
+| Dropoff more than 12 hours after pickup (1,331 of them at 23 hours, 98% short vendor 2 rides), or before it | 2,750; 4 | Kept, with no duration. No measure uses duration. |
+| Flex fares: no rate code, five fields always null, average $26.79 against $20.11 on card | 3,306,764 | Kept for demand, left out of fare and tips. |
+| Rate code 99 card trips: almost all vendor 1, a quarter of Brooklyn's trips and nearly half of the Bronx's, about $4 a mile, 99.99% with no tip | 328,634 | Kept for demand, left out of fare and tips. |
+| Tip larger than the fare (for example $294.50 on a $3.00 fare) | 13,370 | Kept, left out of tips. |
+| Fare of zero or above $500 | 5,168; 173 | Kept, left out of fare and tips. |
+| Zero distance, zero passengers, unknown pickup zone | 392,890; 46,412; 18,198 | Kept: still trips. |
 
-Several rules changed after the first real run, because the data contradicted the first version:
+Profiling after the first real run changed three rules:
 
 - **Wrong dropoff times.** The first duration rule rejected vendor 7's whole feed. A dbt test now
   fails if any vendor loses more than 10% of its rows.
-- **Rate code 99.** Including these trips put Bronx tips at 0.3% and Brooklyn's at 2.5% (11.0% and
-  17.7% without them).
-- **Flex fares.** Leaving them out of the fare metric is a definition, not a data fix. Flex fares
-  rise from 28.9% to 40.2% of trips in snow, and the card share falls from 61.5% to 50.9%, a weather
-  effect in its own right. With flex fares included, the Manhattan snow fare change is +$0.40; without
-  them it is −$0.53.
-
-(`run.py profile` counts rate code 99 across all payment types: 328,780.)
-
-## The answer
-
-Each weather condition is compared with dry weather in the same borough, day type and hour of day,
-then the two day types are added up (`rpt_weather_impact_summary`, day type `all`). This matters:
-82 of the 115 snow hours fell on weekends or holidays, against 30% of dry hours.
-
-| Pickup borough | Trips per hour: rain | Trips per hour: snow | Metered fare: snow | Tip %: snow |
-|---|---|---|---|---|
-| Manhattan (86% of trips) | +6.8% | −31.9% | −$0.53 | +0.4 pts |
-| Queens (9%) | +3.2% | −31.1% | +$0.21 | −0.5 pts |
-| Brooklyn (4%) | −5.5% | −16.6% | +$0.19 | +0.1 pts |
-| Bronx (1%) | −4.9% | −8.0% | −$1.42 | too few card trips (69) |
-
-- **Rain adds trips in Manhattan:** +11.3% on weekdays, mostly from late morning to evening
-  (+10% to +21% an hour, highest at 15:00).
-- **Snow removes about a third of trips in Manhattan and Queens.** Weekday snow in Manhattan reads
-  −51.5%, but that figure rests on 7 days. Two drive it: 23 February, the second day of the
-  blizzard (15 of the 33 hours, −89%), and 26 December, the day after Christmas. On the other days the change
-  is between −16% and +12%.
-- **Fares and tips barely move.** Fares change by about a dollar or less and tips by under a
-  point, wherever the sample is large.
-- **Limits.** Rain comes from 17 days and snow from 19. A storm cuts the supply of cabs as well as
-  demand. Staten Island and EWR average under one pickup an hour, so their numbers are noise.
+- **Rate code 99 in tips.** These trips put Bronx tips at 0.3%.
+- **Rate code 99 in fares.** These trips made Brooklyn's rain fare change +$1.11; it is −$0.60
+  without them.
 
 ## Decisions and known gaps
 
-**Choices.**
-- **Extract and load:** plain Python (`requests` + DuckDB). Three files and one API call do not
-  need dlt or Airbyte.
-- **Landing:** a folder (a stand-in for object storage) with a manifest of each file's checksum and
-  Last-Modified header, so bronze can rebuild without downloading again.
-- **Engine:** DuckDB needs no server or credentials.
-- **dbt Core 1.12, not v2:** v2 ships outside the lockfile, and its DuckDB adapter is still catching
-  up. The project does parse under v2 (`run.py v2-check`).
-- **Page:** Streamlit reads a small gold extract.
-- **Orchestration:** none; `run.py` only chains commands.
-- **Window:** December 2025 to February 2026, with no clock change and one schema.
+**Choices**
+
+| | Choice | Rejected |
+|---|---|---|
+| Extract, load | Python and `requests` into a landing folder, with a checksum manifest | dlt, Airbyte: too much machinery for three files and one API |
+| Engine | DuckDB, one local file | Postgres: needs a server. Snowflake, BigQuery: credentials break the clean-checkout run |
+| Transform | dbt Core 1.12 (the project also parses under v2) | dbt v2: outside the lockfile, and its DuckDB adapter is still maturing |
+| Page | Streamlit on a 110 KB extract | Evidence: a second toolchain. Metabase, Superset: need a server |
 
 **Scale.**
-- **At 10x:** DuckDB still copes once `fct_trips` is incremental by month. Today the warehouse holds
-  three full copies of the trips (1.6 GB from 197 MB of Parquet).
-- **At 100x:** Parquet or Iceberg in object storage, a warehouse engine, incremental models, and an
-  orchestrator for backfills. Reload a whole source month instead of merging on `trip_id`, which is
-  a hash of the row's contents.
+- **At 10x:** DuckDB, with `fct_trips` built month by month.
+- **At 100x:** Iceberg in object storage, a warehouse engine, and an orchestrator for backfills.
 
-**Gaps.**
-- **Operations:** no schedule, alerting, environments or access control.
-- **Re-published files:** not detected, although the manifest holds the checksums to do it.
-- **Clock changes:** not supported (a test fails on purpose).
-- **Weather:** one modelled grid point, which understates storms (19.1 cm modelled against about
-  29 cm measured on 25 January).
-- **Scope:** yellow cabs only, and no uncertainty measure.
-- **First next step:** scheduled monthly incremental loads with freshness, volume and reject-rate
-  alerts.
+**Gaps to production**
+
+| Area | Today → next |
+|---|---|
+| Orchestration | Run by hand → a monthly schedule (Dagster) |
+| Incremental loads, backfills | Full rebuild in under a minute → one month at a time; a backfill reruns a month |
+| Observability | dbt logs → row counts, durations and freshness recorded per run |
+| Data quality alerting | A failed test stops the build, but nobody is told → freshness, volume and reject-rate alerts |
+| CI/CD | Offline tests on Ubuntu and Windows; extract committed by hand → publish the extract from CI |
+| Environments | One local file → dev and prod targets |
+| Secrets | None needed → a secrets manager, once there is a warehouse |
+| Access control | None → warehouse roles per layer |
+| Cost | Free → warehouse budgets and alerts |
+| Docs, ownership | dbt docs and this README → a named owner per model, and a runbook |
+
+**First next step: scheduled monthly loads with freshness, volume and reject-rate alerts.** Today
+nothing re-runs the pipeline or notices a late or changed feed, and vendor 7 showed that feeds change
+without notice.
 
 ## Tests
 
-- **`dbt build`** runs 50 data tests and 2 unit tests: keys, relationships, accepted values, and
-  singular tests. The singular tests check that:
-  - bronze rows equal classified rows;
-  - no vendor loses over 10% to rejects;
-  - the months are contiguous;
+- **`dbt build`** runs 52 data tests and 2 unit tests:
+  - keys, relationships and accepted values;
+  - bronze rows equal silver plus rejected;
+  - no vendor loses over 10% of its rows to rejects;
   - every hour has weather;
-  - the mart grid is complete and sums to the fact.
-
-  `dbt source freshness` warns when nothing has been fetched for 35 days.
-- **`run.py smoke`** serves synthetic sources from a local web server. It plants every kind of bad
-  record, a known weather effect and a day-type effect (weekends twice as busy, most snow on
-  Sundays). It runs the real loader twice, then `dbt build` and the publish step, and asserts every
-  count to the row and every metric to the decimal, overall, per day type and per four-hour block.
-  Checked by mutation: removing the flex-fare
-  rule, the rate code 99 rule, the day-type comparison or the holiday calendar makes it fail.
-- **CI** (`.github/workflows/ci.yml`) runs the smoke test, the v2 parse, and a headless check of the
-  page on the committed extract, on Ubuntu and Windows.
+  - the mart grid is complete and sums to the fact;
+  - each report is unique at its grain;
+  - dry weather compared with itself shows no change, for every measure.
+- **`run.py smoke`** serves synthetic sources and plants every kind of bad record, plus a known
+  weather effect and a day-type effect. It runs the real loader, dbt and the publish step, then
+  checks every count to the row. It checks every measure and its change vs dry to the decimal, and
+  the demand change also per day type and per four-hour block.
+  - **Checked by mutation:** removing the flex-fare rule, the rate code 99 rule, the day-type
+    comparison or the holiday calendar, or mis-weighting the fare or tip comparison, makes the build
+    or the smoke test fail.
+- **CI** runs the smoke test, the dbt v2 parse and a headless check of the page, on Ubuntu and Windows.
 - **Not caught:**
   - plausible but wrong values;
-  - a re-published file;
-  - weather-model error;
-  - selection effects;
-  - a new quirk in a vendor's feed. Vendor 7's was found by profiling, not by a test.
+  - a file that TLC re-publishes;
+  - weather-model error (the model shows 19.1 cm of snow on 25 January; about 29 cm was measured);
+  - a committed extract that no longer matches the models;
+  - a new quirk in a vendor's feed (vendor 7 was found by profiling, not by a test).
 
 ## How agents were used
 
-- **The owner** set the scope, asked for an analysis and a plan before any build, and approved it.
-  They commissioned an independent agent review of the finished code and directed which findings
-  to fix.
-- **The agent (Claude Code)** proposed the stack, window, rules and metric definitions, and wrote
-  the code over several sessions. It verified claims against the sources instead of assuming them:
-  Parquet footers, link checks, the weather API's time-offset behaviour. It tested everything on
-  synthetic data with planted defects first. On real data it profiled, found and fixed the rule
-  problems above, and planted each case in the smoke test.
-- **A second agent** reviewed everything from scratch. It found:
-  - the day-type confound in the "all days" numbers;
-  - an ignore rule that would have kept the page's data out of git;
-  - the freshness check measuring the wrong thing;
-  - the loader window depending on the landing folder.
-
-  All four are fixed.
+- **The owner:**
+  - set the scope and approved the plan before any build;
+  - created the repository and deployed the page;
+  - rejected the first page design and set its colours;
+  - spotted that the time-of-day chart was unreadable;
+  - commissioned two independent agent reviews, chose which findings to fix, and checked the work
+    against the brief before the last round of fixes.
+- **The agent (Claude Code):**
+  - proposed the stack, window, rules and metric definitions;
+  - wrote the code;
+  - checked claims against the sources (Parquet footers, links, the weather API's time handling);
+  - tested on synthetic data first, then profiled the real data to find the rule problems above.
+- **The reviews:** two further agent sessions reviewed the work from scratch. Their findings
+  included the day-type confound, the rate code 99 fares and the untested fare and tip comparisons,
+  all now fixed.
